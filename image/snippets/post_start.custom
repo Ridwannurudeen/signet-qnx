@@ -1,0 +1,2 @@
+# Signet: start the TPM driver. It returns once /dev/tpm0 exists.
+devc-tpm
