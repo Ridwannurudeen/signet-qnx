@@ -3,7 +3,7 @@ CC = qcc -Vgcc_ntox86_64
 CFLAGS = -Wall -Wextra -O2 -g -std=gnu11
 OUT = build
 
-all: $(OUT)/devc-tpm $(OUT)/tpmprobe
+all: $(OUT)/devc-tpm $(OUT)/tpmprobe $(OUT)/libtss2-tcti-device.so.0
 
 $(OUT):
 	mkdir -p $(OUT)
@@ -13,6 +13,9 @@ $(OUT)/devc-tpm: src/devc-tpm/main.c src/devc-tpm/tis.c src/devc-tpm/crb.c src/d
 
 $(OUT)/tpmprobe: src/tpmprobe/tpmprobe.c | $(OUT)
 	$(CC) $(CFLAGS) -o $@ $<
+
+$(OUT)/libtss2-tcti-device.so.0: src/tcti/tcti-device.c | $(OUT)
+	$(CC) $(CFLAGS) -shared -fPIC -Wl,-soname,libtss2-tcti-device.so.0 -o $@ $<
 
 clean:
 	rm -rf $(OUT)
