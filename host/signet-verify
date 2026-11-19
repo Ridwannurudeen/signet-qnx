@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""signet-verify: the host side of Signet's attestation.
+
+Two jobs, both outside the guest so a tampered system cannot influence them:
+
+  reference  Turn one boot's event log into the reference PCR file. The log is replayed
+             and the result must equal the PCRs the guest reported, so a broken replay
+             is caught before it becomes the baseline.
+  verify     Check a quote against a nonce, replay the event log, and compare the replay
+             with the reference. A modified binary, image or config changes its PCR and
+             the verdict is FAIL.
+
+Only PCRs 8-15 are Signet's; 0-7 belong to firmware and 16-23 to the debug/DRTM range.
+
+Exit status: 0 PASS, 1 FAIL, 2 usage or malformed input.
+"""
+import argparse
+import hashlib
+import struct
+import sys
+
+PCR_FIRST = 8
+PCR_LAST = 15
+DIGEST_LEN = 32
+
+TPM_GENERATED_VALUE = 0xFF544347
+TPM_ST_ATTEST_QUOTE = 0x8018
+TPM_ALG_SHA256 = 0x000B
+TPM_ALG_RSASSA = 0x0014
+
+
+class Malformed(Exception):
+    pass
+
+
+def read_file(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def read_eventlog(path):
+    """Returns [(pcr, digest, path)] in log order, rejecting anything ambiguous."""
+    entries = []
+    with open(path, "r", encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(" ", 2)
+            if len(parts) != 3:
+                raise Malformed(f"{path}:{n}: expected '<pcr> <sha256> <path>'")
+            try:
+                pcr = int(parts[0])
+                digest = bytes.fromhex(parts[1])
+            except ValueError:
+                raise Malformed(f"{path}:{n}: bad pcr or digest")
+            if len(digest) != DIGEST_LEN:
+                raise Malformed(f"{path}:{n}: digest is {len(digest)} bytes, not {DIGEST_LEN}")
+            if not PCR_FIRST <= pcr <= PCR_LAST:
+                raise Malformed(f"{path}:{n}: PCR {pcr} is outside {PCR_FIRST}-{PCR_LAST}")
+            entries.append((pcr, digest, parts[2]))
+    if not entries:
+        raise Malformed(f"{path}: no measurements")
+    return entries
+
+
+def replay(entries):
+    """PCR extend is PCR = SHA256(PCR || digest); all measured PCRs start at zero."""
+    pcrs = {}
+    for pcr, digest, _ in entries:
+        pcrs[pcr] = hashlib.sha256(pcrs.get(pcr, bytes(DIGEST_LEN)) + digest).digest()
+    return pcrs
+
+
+def parse_attest(msg):
+    """Parses TPMS_ATTEST and returns (extraData, [(hashAlg, pcrList)], pcrDigest)."""
+    if len(msg) < 6 or struct.unpack(">I", msg[:4])[0] != TPM_GENERATED_VALUE:
+        raise Malformed("quote is not a TPMS_ATTEST (bad magic)")
+    if struct.unpack(">H", msg[4:6])[0] != TPM_ST_ATTEST_QUOTE:
+        raise Malformed("quote is not a TPM_ST_ATTEST_QUOTE")
+    off = 6
+    # qualifiedSigner, then the nonce the verifier supplied
+    for name in ("qualifiedSigner", "extraData"):
+        if off + 2 > len(msg):
+            raise Malformed(f"truncated at {name}")
+        n = struct.unpack(">H", msg[off:off + 2])[0]
+        off += 2
+        if off + n > len(msg):
+            raise Malformed(f"truncated {name}")
+        if name == "extraData":
+            nonce = msg[off:off + n]
+        off += n
+    # clockInfo: clock(8) resetCount(4) restartCount(4) safe(1), then firmwareVersion(8)
+    off += 17 + 8
+    if off + 4 > len(msg):
+        raise Malformed("truncated at attested")
+    count = struct.unpack(">I", msg[off:off + 4])[0]
+    off += 4
+    if count > 8:
+        raise Malformed(f"implausible PCR selection count {count}")
+    selections = []
+    for _ in range(count):
+        if off + 3 > len(msg):
+            raise Malformed("truncated PCR selection")
+        alg = struct.unpack(">H", msg[off:off + 2])[0]
+        size = msg[off + 2]
+        off += 3
+        if off + size > len(msg):
+            raise Malformed("truncated PCR bitmap")
+        bitmap = msg[off:off + size]
+        off += size
+        pcrs = [i for i in range(size * 8) if bitmap[i // 8] >> (i % 8) & 1]
+        selections.append((alg, pcrs))
+    if off + 2 > len(msg):
+        raise Malformed("truncated PCR digest")
+    n = struct.unpack(">H", msg[off:off + 2])[0]
+    off += 2
+    if off + n > len(msg):
+        raise Malformed("truncated PCR digest")
+    return nonce, selections, msg[off:off + n]
+
+
+def verify_signature(ak_pem, sig_blob, msg, quote_path, sig_path):
+    if len(sig_blob) < 6:
+        raise Malformed("signature is truncated")
+    alg, halg, n = struct.unpack(">HHH", sig_blob[:6])
+    if alg != TPM_ALG_RSASSA:
+        raise Malformed(f"signature algorithm 0x{alg:04x} is not RSASSA")
+    if halg != TPM_ALG_SHA256:
+        raise Malformed(f"signature hash 0x{halg:04x} is not SHA-256")
+    sig = sig_blob[6:6 + n]
+    if len(sig) != n:
+        raise Malformed("signature is truncated")
+    try:
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding
+    except ImportError:
+        # Fall back to the openssl CLI, which every Linux and WSL host already has.
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            sp, mp = d + "/sig", d + "/msg"
+            open(sp, "wb").write(sig)
+            open(mp, "wb").write(msg)
+            r = subprocess.run(["openssl", "dgst", "-sha256", "-verify", ak_pem,
+                                "-signature", sp, mp],
+                               capture_output=True, text=True)
+        if r.returncode != 0:
+            raise Malformed("signature does not verify: " + r.stdout.strip())
+        return
+    pub = serialization.load_pem_public_key(read_file(ak_pem))
+    pub.verify(sig, msg, padding.PKCS1v15(), hashes.SHA256())
+
+
+def pcr_digest(selections, values):
+    """The TPM hashes the selected PCR values in selection order, then bit order."""
+    h = hashlib.sha256()
+    for alg, pcrs in selections:
+        if alg != TPM_ALG_SHA256:
+            raise Malformed(f"quote selects hash 0x{alg:04x}; only SHA-256 is measured")
+        for p in pcrs:
+            if p not in values:
+                raise Malformed(f"PCR {p} is quoted but not in the reference")
+            h.update(values[p])
+    return h.digest()
+
+
+def load_expected(path):
+    blob = read_file(path)
+    if len(blob) == 0 or len(blob) % DIGEST_LEN != 0:
+        raise Malformed(f"{path}: size {len(blob)} is not a whole number of digests")
+    return {PCR_FIRST + i: blob[i * DIGEST_LEN:(i + 1) * DIGEST_LEN]
+            for i in range(len(blob) // DIGEST_LEN)}
+
+
+def print_pcrs(values, prefix=""):
+    for p in sorted(values):
+        print(f"{prefix}PCR {p:2d} {values[p].hex()}")
+
+
+def cmd_reference(args):
+    entries = read_eventlog(args.eventlog)
+    pcrs = replay(entries)
+    reported = load_expected(args.pcrs) if args.pcrs else pcrs
+    bad = [p for p in sorted(set(pcrs) | set(reported)) if pcrs.get(p) != reported.get(p)]
+    print_pcrs(pcrs, "replay ")
+    if bad:
+        print("verdict: FAIL, replay disagrees with the TPM on PCR " +
+              ", ".join(str(p) for p in bad), file=sys.stderr)
+        return 1
+    with open(args.output, "wb") as f:
+        for p in sorted(pcrs):
+            f.write(pcrs[p])
+    print(f"verdict: PASS, reference for {len(pcrs)} PCRs from {len(entries)} measurements")
+    return 0
+
+
+def cmd_verify(args):
+    if args.nonce:
+        nonce = bytes.fromhex(args.nonce)
+    else:
+        nonce = bytes.fromhex(read_file(args.nonce_file).decode().strip())
+    if not nonce:
+        raise Malformed("nonce is empty; a quote without a fresh nonce proves nothing")
+    msg = read_file(args.quote)
+    verify_signature(args.ak, read_file(args.sig), msg, args.quote, args.sig)
+    quoted_nonce, selections, signed_digest = parse_attest(msg)
+    if quoted_nonce != nonce:
+        print("verdict: FAIL, the quote answers a different nonce", file=sys.stderr)
+        return 1
+    entries = read_eventlog(args.eventlog)
+    pcrs = replay(entries)
+    try:
+        digest = pcr_digest(selections, pcrs)
+    except Malformed as e:
+        print(f"verdict: FAIL, {e}", file=sys.stderr)
+        return 1
+    if digest != signed_digest:
+        print("verdict: FAIL, the event log does not replay to the quoted PCR digest",
+              file=sys.stderr)
+        print_pcrs(pcrs, "replay ")
+        return 1
+    expected = load_expected(args.expected)
+    checked = sorted({p for _, ps in selections for p in ps})
+    bad = [p for p in checked if pcrs.get(p) != expected.get(p)]
+    print_pcrs({p: pcrs[p] for p in checked}, "measured ")
+    if bad:
+        print("verdict: FAIL, PCR " + ", ".join(str(p) for p in bad) +
+              " differs from the release reference", file=sys.stderr)
+        for p in bad:
+            print(f"  PCR {p:2d} expected {expected.get(p, b'').hex()}", file=sys.stderr)
+        return 1
+    print(f"verdict: PASS, quote signature valid, {len(entries)} measurements replay, "
+          f"{len(checked)} PCRs match the release reference")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("reference", help="build the reference PCR file from one boot")
+    r.add_argument("--eventlog", required=True)
+    r.add_argument("--pcrs", help="raw sha256 digests as tpm2_pcrread -o writes them")
+    r.add_argument("-o", "--output", required=True)
+    r.set_defaults(func=cmd_reference)
+
+    v = sub.add_parser("verify", help="check a quote and its event log")
+    v.add_argument("--ak", required=True, help="attestation key, PEM")
+    g = v.add_mutually_exclusive_group(required=True)
+    g.add_argument("--nonce", help="the nonce, hex")
+    g.add_argument("--nonce-file", help="file holding the nonce as hex")
+    v.add_argument("--quote", required=True)
+    v.add_argument("--sig", required=True)
+    v.add_argument("--eventlog", required=True)
+    v.add_argument("--expected", required=True, help="reference PCR file")
+    v.set_defaults(func=cmd_verify)
+
+    args = ap.parse_args()
+    try:
+        return args.func(args)
+    except (Malformed, OSError) as e:
+        print(f"signet-verify: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
