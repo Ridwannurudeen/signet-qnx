@@ -21,6 +21,9 @@ SNIP=$VM/local/snippets
     done
     echo "lib/libtss2_helper.so.1=lib/libtss2_helper.so.1"
     echo "lib/libtcti_tabrm.so.1=lib/libtcti_tabrm.so.1"
+    # tctildr resolves the name "tabrm" to libtss2-tcti-tabrm.so.0; the SDP ships the same
+    # library as libtcti_tabrm.so.1, so install it under both names.
+    echo "lib/libtss2-tcti-tabrm.so.0=lib/libtcti_tabrm.so.1"
     echo "lib/dll/tabrm_rm_mod_intel.so=lib/dll/tabrm_rm_mod_intel.so"
     echo "[perms=0755] bin/tabrm=sbin/tabrm"
     for f in "$QNX_TARGET"/x86_64/usr/bin/tpm2_*; do
@@ -28,12 +31,20 @@ SNIP=$VM/local/snippets
         echo "[perms=0755] bin/${f##*/}=usr/bin/${f##*/}"
     done
     echo "# Signet"
-    echo "[perms=0755] bin/devc-tpm=$REPO/build/devc-tpm"
-    echo "[perms=0755] bin/tpmprobe=$REPO/build/tpmprobe"
+    for f in devc-tpm tpmprobe signet-measure signet-controller; do
+        echo "[perms=0755] bin/$f=$REPO/build/$f"
+    done
+    for f in signet-gate signet-provision signet-quote; do
+        echo "[perms=0755] bin/$f=$REPO/image/bin/$f"
+    done
+    echo "lib/libtss2-tcti-device.so.0=$REPO/build/libtss2-tcti-device.so.0"
+    echo "etc/tabrm.cfg=$REPO/image/etc/tabrm.cfg"
+    echo "etc/signet/measure.list=$REPO/image/etc/signet/measure.list"
 } > "$SNIP/system_files.custom"
 
-cp "$REPO/image/snippets/post_start.custom" "$SNIP/post_start.custom"
+cp "$REPO/image/snippets/post_start.custom" "$REPO/image/snippets/profile.custom" "$SNIP/"
 
 cd "$VM"
-mkqnximage --type=qemu --arch=x86_64 --hostname=signet --ssh-ident="$HOME/.ssh/id_ed25519.pub" \
+# --clean: mkqnximage otherwise rebuilds only when its options change, not when files do.
+mkqnximage --clean --type=qemu --arch=x86_64 --hostname=signet --ssh-ident="$HOME/.ssh/id_ed25519.pub" \
     --cpu=2 --ram=1G --sys-size=80 --data-size=100

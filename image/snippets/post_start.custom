@@ -1,2 +1,9 @@
-# Signet: start the TPM driver. It returns once /dev/tpm0 exists.
+# Signet: the TPM driver, the SDP's TCG access broker on top of it, measurement of the
+# boot image, code and configuration into PCRs 8-10, then the controller, which only
+# starts if its sealed key unseals against those PCRs.
 devc-tpm
+# -C: the broker's default config name is relative; the file is in /system/etc.
+tabrm -C /system/etc/tabrm.cfg >/dev/null 2>&1
+waitfor /dev/tpmrm0
+signet-measure /system/etc/signet/measure.list
+signet-gate signet-controller
