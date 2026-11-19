@@ -200,7 +200,9 @@ int main(int argc, char **argv) {
     resmgr_attr_t rattr;
     memset(&rattr, 0, sizeof(rattr));
     rattr.nparts_max = 1;
-    rattr.msg_max_size = 2048;
+    /* A whole TPM command arrives in one write, and the largest legal command is 4096
+     * bytes. The default 2048 would reject anything above half that. */
+    rattr.msg_max_size = TPM_BUFSIZE + 256;
     if (resmgr_attach(dpp, &rattr, path, _FTYPE_ANY, 0, &connect_funcs, &io_funcs, &attr) == -1) {
         perror("devc-tpm: resmgr_attach");
         return 1;

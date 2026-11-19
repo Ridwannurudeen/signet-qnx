@@ -150,8 +150,11 @@ static int load_exclusions(const char *manifest) {
         } else if (skip_count == MAX_SKIP) {
             fprintf(stderr, "signet-measure: more than %d exclusions\n", MAX_SKIP);
             err = -1;
+        } else if ((skip_paths[skip_count] = strdup(path)) == NULL) {
+            fprintf(stderr, "signet-measure: out of memory\n");
+            err = -1;
         } else {
-            skip_paths[skip_count++] = strdup(path);
+            skip_count++;
         }
     }
     fclose(f);
