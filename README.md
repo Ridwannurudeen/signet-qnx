@@ -108,6 +108,8 @@ The step-by-step tutorial: `docs/codelab.md`.
 - The measurement runs from the boot script, so the measuring code is itself measured into
   PCR 9. That is what closes the loop for a software-only trust chain, but it cannot
   bootstrap trust: a system that lies from the first instruction onward is out of scope.
+- Measurement happens once, at boot. A file replaced later in the same boot is not
+  caught until the next boot measures it.
 - swtpm is a software TPM. The driver talks the same MMIO protocol a discrete TPM uses, on
   both interfaces, but no hardware TPM was part of this build.
 - Counts and any measured values from this machine belong in `docs/*-private.md`, which is

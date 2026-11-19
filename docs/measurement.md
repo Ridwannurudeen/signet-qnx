@@ -117,6 +117,9 @@ Not covered:
 - firmware below QNX startup (PCRs 0-7 are whatever the firmware leaves),
 - a system that subverts itself before the first measurement, since the measuring code runs
   in user space and only its own hash is recorded,
+- a file changed after it was measured: measurement happens once, at boot, so a binary
+  or configuration file replaced later in the same boot is not caught until the next boot
+  measures it,
 - physical attacks on the TPM (out of scope for a software TPM).
 
 ## 7. Why the log is not trusted on its own
