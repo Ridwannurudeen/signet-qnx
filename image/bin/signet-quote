@@ -1,0 +1,12 @@
+#!/bin/sh
+# signet-quote: answers a verifier's challenge. Quotes PCRs 8-10 with the AK over the
+# verifier's nonce and copies the event log next to the quote.
+# Usage: signet-quote nonce-hex-file outdir
+set -e
+export TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-tabrm}
+[ -f "$1" ] && [ -n "$2" ] || { echo "usage: signet-quote nonce-hex-file outdir"; exit 2; }
+mkdir -p "$2"
+tpm2_quote -c 0x81010002 -l sha256:8,9,10 -q "$(cat "$1")" -g sha256 \
+    -m "$2/quote.msg" -s "$2/quote.sig" >/dev/null
+cp /dev/shmem/signet-eventlog "$2/eventlog"
+echo "signet-quote: quote and event log in $2"

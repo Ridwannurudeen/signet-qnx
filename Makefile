@@ -3,7 +3,7 @@ CC = qcc -Vgcc_ntox86_64
 CFLAGS = -Wall -Wextra -O2 -g -std=gnu11
 OUT = build
 
-all: $(OUT)/devc-tpm $(OUT)/tpmprobe $(OUT)/libtss2-tcti-device.so.0
+all: $(OUT)/devc-tpm $(OUT)/tpmprobe $(OUT)/libtss2-tcti-device.so.0 $(OUT)/signet-measure $(OUT)/signet-controller
 
 $(OUT):
 	mkdir -p $(OUT)
@@ -16,6 +16,12 @@ $(OUT)/tpmprobe: src/tpmprobe/tpmprobe.c | $(OUT)
 
 $(OUT)/libtss2-tcti-device.so.0: src/tcti/tcti-device.c | $(OUT)
 	$(CC) $(CFLAGS) -shared -fPIC -Wl,-soname,libtss2-tcti-device.so.0 -o $@ $<
+
+$(OUT)/signet-measure: src/measure/signet-measure.c | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $< -ltss2-esys -ltss2-tctildr -lcrypto
+
+$(OUT)/signet-controller: src/controller/signet-controller.c | $(OUT)
+	$(CC) $(CFLAGS) -o $@ $< -lcrypto
 
 clean:
 	rm -rf $(OUT)

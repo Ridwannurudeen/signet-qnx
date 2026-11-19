@@ -1,0 +1,46 @@
+#!/bin/sh
+# signet-provision: one-time TPM setup for Signet, run on the device.
+#   SRK  0x81000001  ECC P-256 storage key in the owner hierarchy
+#   AK   0x81010002  RSA-2048 RSASSA-SHA256 attestation key, created under the EK
+#   KEY  0x81010003  32 random bytes sealed to PCRs 8-10 holding the values in <expected>
+# <expected> is the host's replay of the reference event log (32 bytes per PCR, 8 then
+# 9 then 10), so the key is bound to the release image, not to whatever booted today.
+# Writes ak.pub (TPM2B_PUBLIC) and ek.pub into <outdir> for the verifier to enrol.
+# Usage: signet-provision expected-pcrs outdir
+set -e
+export TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-tabrm}
+EXPECTED=$1
+OUT=$2
+[ -f "$EXPECTED" ] && [ -n "$OUT" ] || { echo "usage: signet-provision expected-pcrs outdir"; exit 2; }
+mkdir -p "$OUT"
+cd "$OUT"
+umask 077
+
+# Re-provisioning replaces the old objects.
+for h in 0x81000001 0x81010002 0x81010003; do
+    if tpm2_getcap handles-persistent | grep -qi "$h"; then
+        tpm2_evictcontrol -C o -c $h >/dev/null
+    fi
+done
+
+tpm2_createprimary -C o -g sha256 -G ecc256 -c srk.ctx >/dev/null
+tpm2_evictcontrol -C o -c srk.ctx 0x81000001 >/dev/null
+
+tpm2_createek -c ek.ctx -G rsa -u ek.pub >/dev/null
+tpm2_createak -C ek.ctx -c ak.ctx -G rsa -g sha256 -s rsassa -u ak.pub -n ak.name >/dev/null
+tpm2_evictcontrol -C o -c ak.ctx 0x81010002 >/dev/null
+# The verifier lives outside the guest, so it needs the AK's public half in PEM.
+tpm2_readpublic -c 0x81010002 -f pem -o ak.pem >/dev/null
+
+tpm2_getrandom 32 -o key.bin >/dev/null
+tpm2_createpolicy --policy-pcr -l sha256:8,9,10 -f "$EXPECTED" -L seal.policy >/dev/null
+tpm2_create -C 0x81000001 -L seal.policy -a "fixedtpm|fixedparent" -i key.bin \
+    -u seal.pub -r seal.priv >/dev/null
+tpm2_load -C 0x81000001 -u seal.pub -r seal.priv -c seal.ctx >/dev/null
+tpm2_evictcontrol -C o -c seal.ctx 0x81010003 >/dev/null
+tpm2_flushcontext -t >/dev/null
+
+# The plaintext key never leaves the TPM after this; only its fingerprint is kept.
+openssl dgst -sha256 key.bin | sed 's/.*= //' | cut -c1-16 > key.fingerprint
+rm -f key.bin srk.ctx ek.ctx ak.ctx seal.ctx
+echo "signet-provision: SRK 0x81000001, AK 0x81010002, sealed key 0x81010003 (fingerprint $(cat key.fingerprint))"

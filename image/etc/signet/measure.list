@@ -1,0 +1,26 @@
+# Signet measurement manifest: "<pcr> <path>"; a directory means each file in it, by name.
+# A "! <path>" line excludes one path. Only one exclusion is used: QNX imagefs serves
+# /proc/boot/procnto-smp-instr from the running kernel's memory image, not from the file on
+# disk, and two reads of the same boot differ in its data pages (verified), so its content
+# cannot be measured reproducibly. The rest of the boot image (startup, drivers, libraries)
+# is measured; see docs/measurement.md for what that does and does not prove.
+! /proc/boot/procnto-smp-instr
+# PCR 8: the boot image (IFS) as the kernel sees it: startup drivers, boot libraries.
+8 /proc/boot
+# PCR 9: the code that holds and uses the TPM.
+9 /system/bin/devc-tpm
+9 /system/lib/libtss2-tcti-device.so.0
+9 /system/bin/tabrm
+9 /system/lib/libtcti_tabrm.so.1
+9 /system/lib/dll/tabrm_rm_mod_intel.so
+9 /system/lib/libtss2-esys.so.1
+9 /system/lib/libtss2-sys.so.1
+9 /system/lib/libtss2-mu.so.1
+9 /system/lib/libtss2-tctildr.so.1
+9 /system/bin/signet-measure
+9 /system/bin/signet-gate
+9 /system/bin/signet-controller
+# PCR 10: configuration and policy.
+10 /system/etc/signet/measure.list
+10 /system/etc/tabrm.cfg
+10 /system/etc/startup/post_startup.sh

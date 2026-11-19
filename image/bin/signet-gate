@@ -1,0 +1,34 @@
+#!/bin/sh
+# signet-gate: unseals the controller key and starts the controller with it, but only if
+# PCRs 8-10 hold exactly the values the key was sealed to. A modified boot image, binary
+# or configuration changes those PCRs, the TPM refuses TPM2_Unseal, and nothing starts.
+# Usage: signet-gate program [args...]   (the key path is passed as the last argument)
+
+export TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-tabrm}
+SEALED=0x81010003
+PCRS=sha256:8,9,10
+KEY=/dev/shmem/signet-key
+SESSION=/dev/shmem/signet-gate.session
+
+umask 077
+rm -f $KEY
+if ! tpm2_readpublic -c $SEALED >/dev/null 2>&1; then
+    echo "signet-gate: no sealed key at $SEALED (run signet-provision); not starting $1"
+    exit 1
+fi
+tpm2_startauthsession --policy-session -S $SESSION >/dev/null &&
+    tpm2_policypcr -S $SESSION -l $PCRS >/dev/null &&
+    tpm2_unseal -c $SEALED -p session:$SESSION -o $KEY 2>/dev/null
+rc=$?
+tpm2_flushcontext $SESSION >/dev/null 2>&1
+rm -f $SESSION
+
+if [ $rc -ne 0 ]; then
+    echo "signet-gate: key stays sealed: measurements do not match the sealed policy; not starting $1"
+    exit 1
+fi
+echo "signet-gate: key unsealed; starting $1"
+"$@" $KEY
+rc=$?
+rm -f $KEY
+exit $rc

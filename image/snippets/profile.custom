@@ -1,0 +1,3 @@
+# Signet: every tpm2-tool in this image talks to the SDP's tabrm broker, which forwards to
+# devc-tpm at /dev/tpm0. Set TPM2TOOLS_TCTI=device:/dev/tpm0 to bypass the broker.
+export TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-tabrm}
