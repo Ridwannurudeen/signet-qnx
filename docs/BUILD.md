@@ -23,40 +23,40 @@ create a myQNX account, accept the non-commercial licence, install the SDP, then
 
 ## 2. Build the software TPM
 
-swtpm and libtpms 0.10.2, from the projects' own GitHub sources, into `~/signet-tools`:
+Build libtpms and swtpm 0.10.2 from their upstream sources, without root:
 
 ```bash
-mkdir -p ~/signet-tools/src ~/signet-tools/prefix && cd ~/signet-tools/src
-
-git clone --depth 1 -b v0.10.2 https://github.com/stefanberger/libtpms
-cd libtpms
-./autogen.sh --prefix=$HOME/signet-tools/prefix --with-openssl --with-tpm2
-make -j"$(nproc)" && make install
-cd ..
-
-git clone --depth 1 -b v0.10.2 https://github.com/stefanberger/swtpm
-cd swtpm
-./autogen.sh --prefix=$HOME/signet-tools/prefix --with-openssl --with-gnutls \
-    --without-seccomp --without-selinux --without-cuse
-make -j"$(nproc)" && make install
-```
-
-`libtpms` must come first: swtpm's configure finds it through pkg-config in the same prefix.
-
-The builds need a C toolchain, the autotools, pkg-config and the development packages for
-glib-2.0, json-glib, GnuTLS and OpenSSL (`sudo apt-get install -y build-essential autoconf
-automake libtool pkg-config libglib2.0-dev libjson-glib-dev libgnutls28-dev libssl-dev`). On
-a host without root those same libraries can be fetched with `apt-get download` and unpacked
-with `dpkg -x` into a private directory, with `PKG_CONFIG_PATH` and `LDFLAGS -rpath` pointed
-at it — that is how the build used for this project was made. Link the result where
-`host/run-vm.sh` looks for it, or point `SIGNET_SWTPM` at it:
-
-```bash
+bash host/build-swtpm.sh
 ~/signet-tools/prefix/bin/swtpm --version     # 0.10.2
 ```
 
-QEMU is the only thing that needs to find it at run time, and `run-vm.sh` calls it by
-absolute path.
+This Ubuntu 24.04 script needs `gcc`, `g++`, `make`, `git`, `python3`, `pkg-config`,
+`apt-get` and `dpkg-deb` already available. It downloads development packages and autotools
+with `apt-get download` and unpacks them into a private directory; it never installs system
+packages or invokes sudo. The configured Ubuntu apt sources must be reachable.
+
+Each invocation creates fresh source and dependency directories under
+`~/signet-tools/build.XXXXXX`, then installs into `~/signet-tools/prefix`. Keep the build
+directory: the installed programs find its private shared libraries through their runtime
+library paths. Debian's autotools contain absolute paths for their data files and helper
+programs; the script relocates those paths as well as setting `PATH`.
+
+Both upstream `v0.10.2` tags are checked against exact commits before the build:
+[libtpms `03ff248`](https://github.com/stefanberger/libtpms/commit/03ff2481e133540be3b3ffe3daa1483d2a73d967)
+and [swtpm `32b5a05`](https://github.com/stefanberger/swtpm/commit/32b5a0575991a73398de9749d63cafd847008af2).
+libtpms is built first so swtpm finds its pkg-config file. The build includes OpenSSL and
+GnuTLS, disables CUSE, SELinux and seccomp integration, and disables swtpm's optional test
+suite dependencies. `host/demo.sh all` exercises the resulting TPM with the QNX guest.
+
+To build into a new prefix and use it for the demonstration:
+
+```bash
+SIGNET_TOOLS=$HOME/signet-tools-new bash host/build-swtpm.sh
+SIGNET_SWTPM=$HOME/signet-tools-new/prefix/bin/swtpm bash host/demo.sh all
+```
+
+`SIGNET_TOOLS` chooses the whole private tools directory. `SIGNET_SWTPM` tells
+`host/run-vm.sh` which installed binary to run; no shell setup is needed to use it.
 
 ## 3. Cross-build the QNX parts
 
