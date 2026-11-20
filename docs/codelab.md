@@ -135,10 +135,8 @@ Both probes should show the same successful command types; random bytes differ.
 
 The SDP ships the TSS (`libtss2-esys`, `libtss2-tctildr`), `tabrm` and `tpm2-tools`, but no
 TCTI that can talk to a TPM device. Without Signet's device TCTI and its `tabrm`
-library alias, the SDP's `tpm2_getrandom` (5.2.0) reports `Could not load tcti`
-for both `TPM2TOOLS_TCTI=device:/dev/tpm0` and `TPM2TOOLS_TCTI=tabrm`. With the
-variable unset, it prints an incomplete loader error and then `Memory fault (core dumped)`.
-Those are loader failures even when `/dev/tpm0` exists.
+library alias, the tools have no TCTI to load for `TPM2TOOLS_TCTI=device:/dev/tpm0`
+or `TPM2TOOLS_TCTI=tabrm`, so nothing reaches the TPM even when `/dev/tpm0` exists.
 
 `src/tcti/tcti-device.c` is that missing piece: a standard TCTI (transmit/receive/finalize,
 `Tss2_Tcti_Info`, the same `device:/dev/tpm0` config string Linux uses). It reads the 10-byte
