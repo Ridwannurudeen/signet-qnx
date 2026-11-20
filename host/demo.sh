@@ -90,8 +90,11 @@ step_quote() {
 # One byte appended to a measured binary: the file still runs, the measurement does not lie.
 step_tamper() {
     say "tamper: one byte into /system/bin/signet-controller, then reboot"
-    guest 'cp /system/bin/signet-controller /data/signet-controller.orig
-           printf x >> /system/bin/signet-controller
+    guest 'set -e
+           cp /system/bin/signet-controller /data/signet-controller.orig
+           cp /system/bin/signet-controller /system/bin/signet-controller.new
+           printf x >> /system/bin/signet-controller.new
+           mv -f /system/bin/signet-controller.new /system/bin/signet-controller
            sync'
     boot
 
@@ -122,7 +125,9 @@ step_tamper() {
 
 step_restore() {
     say "restore: the original byte comes back"
-    guest 'cp /data/signet-controller.orig /system/bin/signet-controller
+    guest 'set -e
+           cp /data/signet-controller.orig /system/bin/signet-controller.new
+           mv -f /system/bin/signet-controller.new /system/bin/signet-controller
            sync'
     boot
     grep -q "signet-gate: key unsealed; starting signet-controller" "$VM/output/serial.log" \
