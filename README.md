@@ -14,8 +14,13 @@ interface. No TPM hardware is needed to run any of it.
 The QNX 8.0 SDP ships more than the research for this project expected: the TCG software
 stack (`libtss2-esys`, `libtss2-sys`, `libtss2-mu`, `libtss2-tctildr`), the `tabrm` TPM
 access broker, and `tpm2-tools`. What it does not ship is anything that reaches a TPM:
-there is no TPM driver and no TCTI that speaks to a TPM device. Every tool fails at
-`Tss2_TctiLdr_Initialize()`.
+there is no TPM driver and no TCTI that speaks to a TPM device. In an image with the
+stock SDP stack, without Signet's device TCTI or its `tabrm` library alias,
+`tpm2_getrandom` cannot load either `device:/dev/tpm0` or `tabrm`. With
+`TPM2TOOLS_TCTI` unset, it prints an incomplete TCTI loader error and then reports
+`Memory fault (core dumped)`. This was checked with the SDP's `tpm2-tools` 5.2.0,
+with Signet's driver still exposing `/dev/tpm0`; it is a loader failure, before a
+TPM command reaches the device.
 
 Signet adds the two missing pieces and a measurement chain on top:
 

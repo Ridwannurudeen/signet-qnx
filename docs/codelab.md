@@ -136,7 +136,11 @@ tpmprobe
 ## Step 5. Teach the TSS to reach the device
 
 The SDP ships the TSS (`libtss2-esys`, `libtss2-tctildr`), `tabrm` and `tpm2-tools`, but no
-TCTI that can talk to a TPM device, so every tool stops at `Tss2_TctiLdr_Initialize()`.
+TCTI that can talk to a TPM device. Without Signet's device TCTI and its `tabrm`
+library alias, the SDP's `tpm2_getrandom` (5.2.0) reports `Could not load tcti`
+for both `TPM2TOOLS_TCTI=device:/dev/tpm0` and `TPM2TOOLS_TCTI=tabrm`. With the
+variable unset, it prints an incomplete loader error and then `Memory fault (core dumped)`.
+Those are loader failures even when `/dev/tpm0` exists.
 
 `src/tcti/tcti-device.c` is that missing piece: a standard TCTI (transmit/receive/finalize,
 `Tss2_Tcti_Info`, the same `device:/dev/tpm0` config string Linux uses). It reads the 10-byte
