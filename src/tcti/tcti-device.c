@@ -11,10 +11,12 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <tss2/tss2_tcti.h>
+#include <tss2/tss2_tpm2_types.h>
 
 #define TCTI_DEVICE_MAGIC 0x5349474e45544456ULL
 #define DEFAULT_DEVICE "/dev/tpm0"
@@ -25,6 +27,9 @@ enum state { READY_TO_TRANSMIT, READY_TO_RECEIVE };
 struct tcti_device {
     TSS2_TCTI_CONTEXT_COMMON_V2 common;
     int fd;
+    int handles_fd;
+    uint32_t command_code;
+    uint32_t command_handle;
     enum state state;
     /* The header is read first to learn the response size; it is kept until delivered. */
     uint8_t header[HEADER_SIZE];
@@ -72,6 +77,8 @@ static TSS2_RC tcti_transmit(TSS2_TCTI_CONTEXT *ctx, size_t size, const uint8_t 
     if (write(t->fd, command, size) != (ssize_t)size) {
         return TSS2_TCTI_RC_IO_ERROR;
     }
+    t->command_code = be32(command + 6);
+    t->command_handle = size >= HEADER_SIZE + 4 ? be32(command + HEADER_SIZE) : 0;
     t->state = READY_TO_RECEIVE;
     t->have_header = 0;
     return TSS2_RC_SUCCESS;
@@ -114,6 +121,35 @@ static TSS2_RC tcti_receive(TSS2_TCTI_CONTEXT *ctx, size_t *size, uint8_t *respo
         return TSS2_TCTI_RC_IO_ERROR;
     }
     *size = total;
+    if (t->handles_fd >= 0 && be32(response + 6) == 0) {
+        char operation = '+';
+        uint32_t handle = 0;
+        switch (t->command_code) {
+        case TPM2_CC_CreatePrimary:
+        case TPM2_CC_CreateLoaded:
+        case TPM2_CC_Load:
+        case TPM2_CC_LoadExternal:
+        case TPM2_CC_ContextLoad:
+        case TPM2_CC_StartAuthSession:
+            if (total < HEADER_SIZE + 4) {
+                return TSS2_TCTI_RC_IO_ERROR;
+            }
+            handle = be32(response + HEADER_SIZE);
+            break;
+        case TPM2_CC_FlushContext:
+            operation = '-';
+            handle = t->command_handle;
+            break;
+        default:
+            return TSS2_RC_SUCCESS;
+        }
+        /* The caller owns only handles returned by its own successful commands. */
+        char record[32];
+        int length = snprintf(record, sizeof(record), "%c 0x%08x\n", operation, handle);
+        if (write(t->handles_fd, record, (size_t)length) != length) {
+            return TSS2_TCTI_RC_IO_ERROR;
+        }
+    }
     return TSS2_RC_SUCCESS;
 }
 
@@ -121,6 +157,9 @@ static void tcti_finalize(TSS2_TCTI_CONTEXT *ctx) {
     struct tcti_device *t = cast(ctx);
     if (t != NULL) {
         close(t->fd);
+        if (t->handles_fd >= 0) {
+            close(t->handles_fd);
+        }
         t->common.v1.magic = 0;
     }
 }
@@ -143,6 +182,15 @@ static TSS2_RC tcti_init(TSS2_TCTI_CONTEXT *ctx, size_t *size, const char *confi
     }
     struct tcti_device *t = (struct tcti_device *)ctx;
     memset(t, 0, sizeof(*t));
+    t->handles_fd = -1;
+    const char *handles = getenv("SIGNET_TPM_HANDLES");
+    if (handles != NULL) {
+        t->handles_fd = open(handles, O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW);
+        if (t->handles_fd == -1) {
+            close(fd);
+            return TSS2_TCTI_RC_IO_ERROR;
+        }
+    }
     t->common.v1.magic = TCTI_DEVICE_MAGIC;
     t->common.v1.version = 2;
     t->common.v1.transmit = tcti_transmit;

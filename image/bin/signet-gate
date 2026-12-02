@@ -1,32 +1,138 @@
 #!/bin/sh
 # signet-gate: unseals the controller key and starts the controller with it, but only if
-# PCRs 8-10 hold exactly the values the key was sealed to. A modified boot image, binary
+# the selected PCRs hold exactly the values the key was sealed to. A modified boot image, binary
 # or configuration changes those PCRs, the TPM refuses TPM2_Unseal, and nothing starts.
 # Usage: signet-gate program [args...]   (the key path is passed as the last argument)
 
-export TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-tabrm}
-SEALED=0x81010003
-PCRS=sha256:8,9,10
+export TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-device:/dev/tpm0}
 KEY=/dev/shmem/signet-key
-SESSION=/dev/shmem/signet-gate.session
-
 umask 077
-rm -f $KEY
-if ! tpm2_readpublic -c $SEALED >/dev/null 2>&1; then
-    echo "signet-gate: no sealed key at $SEALED (run signet-provision); not starting $1"
+rm -f "$KEY"
+SEALED=0x81010003
+if [ -e /data/signet/active ] || [ -L /data/signet/active ]; then
+    ACTIVE=$(cat /data/signet/active/generation) || exit 1
+    case $ACTIVE in
+        a) ;;
+        b) SEALED=0x81010005 ;;
+        *) echo "signet-gate: invalid active key generation" >&2; exit 1 ;;
+    esac
+fi
+PCRS=$(cat /system/etc/signet/pcrs) || exit 1
+selection=${PCRS#sha256:}
+previous=0
+case $PCRS in sha256:*) ;; *) selection=invalid ;; esac
+while :; do
+    pcr=${selection%%,*}
+    case $pcr in 4|8|9|10|11|12|13|14|15) ;;
+        *) echo "signet-gate: unsupported PCR selection" >&2; exit 2 ;;
+    esac
+    [ "$pcr" -gt "$previous" ] || { echo "signet-gate: unsupported PCR selection" >&2; exit 2; }
+    previous=$pcr
+    [ "$selection" != "$pcr" ] || break
+    selection=${selection#*,}
+done
+[ "$previous" -ge 8 ] || { echo "signet-gate: unsupported PCR selection" >&2; exit 2; }
+if [ ! -f /dev/shmem/signet-measure.complete ] ||
+   [ -L /dev/shmem/signet-measure.complete ] ||
+   [ "$(stat -c '%u %a' /dev/shmem/signet-measure.complete)" != '0 600' ]; then
+    echo "signet-gate: measurement did not complete; not starting $1"
     exit 1
 fi
-tpm2_startauthsession --policy-session -S $SESSION >/dev/null &&
-    tpm2_policypcr -S $SESSION -l $PCRS >/dev/null &&
-    tpm2_unseal -c $SEALED -p session:$SESSION -o $KEY 2>/dev/null
-rc=$?
-tpm2_flushcontext $SESSION >/dev/null 2>&1
-rm -f $SESSION
+mkdir -p /data/signet/ || exit 1
+ERRORDIR=$(mktemp -d /data/signet/gate.XXXXXX) || exit 1
+ERRORS=$ERRORDIR/errors
+SESSION=$ERRORDIR/session
+SECRET=
+SIGNET_TPM_HANDLES=$ERRORDIR/handles
+: > "$SIGNET_TPM_HANDLES"
+export SIGNET_TPM_HANDLES
+KEEP_STATE=no
+trap 'rm -f "$KEY"; if [ -n "$SECRET" ]; then rm -f "$SECRET"; fi; if [ "$KEEP_STATE" = no ]; then rm -r "$ERRORDIR"; else echo "signet-gate: TPM cleanup incomplete; recovery state at $ERRORDIR" >&2; fi' 0
+trap 'exit 1' HUP INT TERM
+SIGNET_TPM_DEADLINE=$(signet-tpm --gate-deadline) || exit 1
+export SIGNET_TPM_DEADLINE
+
+cleanup_session() {
+    owned=$(awk '$1 == "+" { live[$2]=1 } $1 == "-" { delete live[$2] } END { for (h in live) print h }' "$SIGNET_TPM_HANDLES") || return 1
+    cleanup_failed=0
+    for handle in $owned; do
+        signet-tpm tpm2_flushcontext "$handle" >/dev/null 2>>"$ERRORS"
+        cleanup=$?
+        if [ "$cleanup" -eq 0 ]; then
+            printf -- '- %s\n' "$handle" >> "$SIGNET_TPM_HANDLES"
+        else
+            cleanup_failed=$cleanup
+        fi
+    done
+    # The broker manages its own numeric handles; its saved session is the cleanup token.
+    if [ -z "$owned" ] && [ -f "$SESSION" ]; then
+        signet-tpm tpm2_flushcontext "$SESSION" >/dev/null 2>>"$ERRORS"
+        cleanup=$?
+        [ "$cleanup" -eq 0 ] || cleanup_failed=$cleanup
+    fi
+    [ "$cleanup_failed" -eq 0 ] || return "$cleanup_failed"
+    rm -f "$SESSION"
+    : > "$SIGNET_TPM_HANDLES"
+    KEEP_STATE=no
+}
+
+attempt=0
+while :; do
+    SECRET=$(mktemp /dev/shmem/signet-unseal.XXXXXX) || exit 1
+    KEEP_STATE=yes
+    signet-tpm tpm2_readpublic -c $SEALED > /dev/null 2>"$ERRORS"
+    rc=$?
+    missing=no
+    policy_refused=no
+    if [ $rc -eq 0 ]; then
+        : > "$ERRORS"
+        signet-tpm tpm2_startauthsession --policy-session -S $SESSION >/dev/null 2>"$ERRORS" &&
+            signet-tpm tpm2_policypcr -S $SESSION -l $PCRS >/dev/null 2>"$ERRORS" &&
+            signet-tpm tpm2_unseal -c $SEALED -p session:$SESSION >"$SECRET" 2>"$ERRORS"
+        rc=$?
+        if [ $rc -eq 1 ] && grep -q '^ERROR: Esys_Unseal(0x99D)' "$ERRORS" &&
+           ! grep -q '^signet-tpm:' "$ERRORS"; then
+            policy_refused=yes
+        fi
+    elif [ $rc -ne 124 ] && ! grep -q '^signet-tpm:' "$ERRORS"; then
+        missing=yes
+    fi
+    restarted=no
+    if [ "$rc" -eq 124 ] && [ "$attempt" -eq 0 ] &&
+       signet-tpm --restart-broker >/dev/null 2>>"$ERRORS"; then
+        restarted=yes
+        # A restarted broker discarded its session context; the saved token is stale.
+        rm -f "$SESSION" || exit 1
+    fi
+    # Direct-device handles still need cleanup, even after a timeout.
+    cleanup_session
+    cleanup=$?
+    if [ "$cleanup" -ne 0 ]; then
+        rc=$cleanup
+        policy_refused=no
+    fi
+    cat "$ERRORS" >&2
+    if [ "$KEEP_STATE" = yes ] || [ $rc -ne 124 ] || [ "$restarted" = no ]; then
+        break
+    fi
+    rm -f "$SECRET" || exit 1
+    attempt=1
+done
+unset SIGNET_TPM_DEADLINE SIGNET_TPM_HANDLES
 
 if [ $rc -ne 0 ]; then
-    echo "signet-gate: key stays sealed: measurements do not match the sealed policy; not starting $1"
+    rm -f $KEY
+    if [ "$missing" = yes ]; then
+        echo "signet-gate: no sealed key at $SEALED (run signet-provision); not starting $1"
+    elif [ "$policy_refused" = yes ]; then
+        echo "signet-gate: key stays sealed: measurements do not match the sealed policy; not starting $1"
+    else
+        echo "signet-gate: TPM call failed; not starting $1"
+    fi
     exit 1
 fi
+# Create the public path exclusively, after successful unseal and session cleanup.
+(set -C; cat "$SECRET" > "$KEY") || exit 1
 echo "signet-gate: key unsealed; starting $1"
 "$@" $KEY
 rc=$?

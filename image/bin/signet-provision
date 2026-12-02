@@ -1,46 +1,182 @@
 #!/bin/sh
-# signet-provision: one-time TPM setup for Signet, run on the device.
-#   SRK  0x81000001  ECC P-256 storage key in the owner hierarchy
-#   AK   0x81010002  RSA-2048 RSASSA-SHA256 attestation key, created under the EK
-#   KEY  0x81010003  32 random bytes sealed to PCRs 8-10 holding the values in <expected>
-# <expected> is the host's replay of the reference event log (32 bytes per PCR, 8 then
-# 9 then 10), so the key is bound to the release image, not to whatever booted today.
-# Writes ak.pub (TPM2B_PUBLIC) and ek.pub into <outdir> for the verifier to enrol.
-# Usage: signet-provision expected-pcrs outdir
+# signet-provision: create a replacement AK and sealed key before retiring the old pair.
+# The storage key stays at 0x81000001; /data/signet/active selects one complete pair.
+# Usage: signet-provision expected-pcrs outdir [sha256:8,9,10,...]
 set -e
-export TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-tabrm}
+export TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-device:/dev/tpm0}
 EXPECTED=$1
 OUT=$2
 [ -f "$EXPECTED" ] && [ -n "$OUT" ] || { echo "usage: signet-provision expected-pcrs outdir"; exit 2; }
-mkdir -p "$OUT"
-cd "$OUT"
-umask 077
-
-# Re-provisioning replaces the old objects.
-for h in 0x81000001 0x81010002 0x81010003; do
-    if tpm2_getcap handles-persistent | grep -qi "$h"; then
-        tpm2_evictcontrol -C o -c $h >/dev/null
-    fi
+PCRS=${3:-$(cat /system/etc/signet/pcrs)}
+selection=${PCRS#sha256:}
+previous=0
+SIZE=0
+case $PCRS in sha256:*) ;; *) selection=invalid ;; esac
+while :; do
+    pcr=${selection%%,*}
+    case $pcr in 4|8|9|10|11|12|13|14|15) ;; *) echo "signet-provision: unsupported PCR selection" >&2; exit 2 ;; esac
+    [ "$pcr" -gt "$previous" ] || { echo "signet-provision: unsupported PCR selection" >&2; exit 2; }
+    previous=$pcr
+    SIZE=$((SIZE + 32))
+    [ "$selection" != "$pcr" ] || break
+    selection=${selection#*,}
 done
+[ "$previous" -ge 8 ] || { echo "signet-provision: unsupported PCR selection" >&2; exit 2; }
+[ "$(wc -c < "$EXPECTED")" -eq "$SIZE" ] || { echo "signet-provision: wrong reference size" >&2; exit 2; }
+case $EXPECTED in /*) ;; *) EXPECTED=$PWD/$EXPECTED ;; esac
+case $OUT in /*) ;; *) OUT=$PWD/$OUT ;; esac
+umask 077
+STATE=/data/signet
+mkdir -p "$STATE"
+LOCK=$STATE/provision.lock
+# After SIGKILL, confirm the provisioning process and its tools have stopped before removing the lock.
+cancelled=no
+trap 'cancelled=yes' HUP INT TERM
+(trap '' HUP INT TERM; exec mkdir "$LOCK") || { echo "signet-provision: cannot acquire $LOCK" >&2; exit 1; }
+trap 'rmdir "$LOCK"' 0
+trap 'exit 1' HUP INT TERM
+[ "$cancelled" = no ] || exit 1
+mkdir -p "$OUT"
+FILES='ak.pub ak.name ak.pem ek.pub seal.policy seal.pub seal.priv key.fingerprint'
+# Preserve enrollment from the original fixed-handle layout before linking it.
+BOOTSTRAP=no
+if [ ! -e "$STATE/active" ] && [ ! -L "$STATE/active" ]; then
+    BOOTSTRAP=yes
+    ACTIVE=a
+    mkdir -p "$STATE/a"
+    printf 'a\n' > "$STATE/a/generation"
+    for file in $FILES; do
+        if [ -f "$OUT/$file" ]; then cp "$OUT/$file" "$STATE/a/$file"; fi
+    done
+else
+    ACTIVE=$(cat "$STATE/active/generation")
+fi
+case $ACTIVE in
+a) NEXT=b; AK=0x81010004; SEALED=0x81010005; OLD_AK=0x81010002; OLD_SEALED=0x81010003 ;;
+b) NEXT=a; AK=0x81010002; SEALED=0x81010003; OLD_AK=0x81010004; OLD_SEALED=0x81010005 ;;
+*) echo "signet-provision: invalid active key generation" >&2; exit 1 ;;
+esac
+handles=$(signet-tpm tpm2_getcap handles-persistent)
+if [ "$BOOTSTRAP" = yes ] && [ ! -s "$STATE/a/ak.pub" ] && [ ! -s "$STATE/a/seal.pub" ]; then
+    NEXT=a; AK=0x81010002; SEALED=0x81010003
+fi
+STAGE=$STATE/new.$$
+mkdir "$STAGE"
+KEEP=no
+KEY=
+cd "$STAGE"
+: > handles
 
-tpm2_createprimary -C o -g sha256 -G ecc256 -c srk.ctx >/dev/null
-tpm2_evictcontrol -C o -c srk.ctx 0x81000001 >/dev/null
+cleanup_handles() {
+    # A successful flush removes ownership; saved sessions retain their numeric handle.
+    owned=$(awk '$1 == "+" { live[$2]=1 } $1 == "-" { delete live[$2] } END { for (h in live) print h }' handles)
+    cleanup_failed=0
+    for handle in $owned; do
+        if signet-tpm tpm2_flushcontext "$handle" >/dev/null; then
+            printf -- '- %s\n' "$handle" >> handles
+        else
+            cleanup_failed=1
+        fi
+    done
+    [ "$cleanup_failed" -eq 0 ] || return 1
+    : > handles
+}
+cleanup() {
+    result=$?
+    trap - 0
+    trap '' HUP INT TERM
+    if cleanup_handles; then
+        rm -f handles
+    else
+        result=1
+        KEEP=yes
+        echo "signet-provision: TPM cleanup incomplete; recovery state at $STAGE" >&2
+    fi
+    if [ -n "$KEY" ]; then rm -f "$KEY"; fi
+    rm -f srk.ctx ek.ctx ak.ctx seal.ctx observed.pub
+    cd "$STATE"
+    if [ "$KEEP" = no ] && [ -d "$STAGE" ]; then rm -r "$STAGE"; fi
+    rmdir "$LOCK" || result=1
+    exit "$result"
+}
+trap cleanup 0
+provision_tpm() {
+    result=0
+    SIGNET_TPM_HANDLES=$STAGE/handles "$@" || result=$?
+    cleanup_handles || return $?
+    return "$result"
+}
 
-tpm2_createek -c ek.ctx -G rsa -u ek.pub >/dev/null
-tpm2_createak -C ek.ctx -c ak.ctx -G rsa -g sha256 -s rsassa -u ak.pub -n ak.name >/dev/null
-tpm2_evictcontrol -C o -c ak.ctx 0x81010002 >/dev/null
-# The verifier lives outside the guest, so it needs the AK's public half in PEM.
-tpm2_readpublic -c 0x81010002 -f pem -o ak.pem >/dev/null
+check_slot() {
+    printf '%s\n' "$handles" | grep -qi "$1$" || return 0
+    expected=$STATE/$1.pub
+    if [ ! -f "$expected" ]; then expected=$2; fi
+    if [ -s "$expected" ]; then
+        provision_tpm signet-tpm tpm2_readpublic -c "$1" -f tss -o observed.pub >/dev/null
+    fi
+    if [ ! -s "$expected" ] || ! cmp -s "$expected" observed.pub; then
+        echo "signet-provision: refusing to evict $1 without matching public enrollment" >&2
+        return 1
+    fi
+    if [ "$3" = evict ]; then
+        provision_tpm signet-tpm tpm2_evictcontrol -C o -c "$1" >/dev/null
+        rm -f "$STATE/$1.pub"
+    fi
+}
 
-tpm2_getrandom 32 -o key.bin >/dev/null
-tpm2_createpolicy --policy-pcr -l sha256:8,9,10 -f "$EXPECTED" -L seal.policy >/dev/null
-tpm2_create -C 0x81000001 -L seal.policy -a "fixedtpm|fixedparent" -i key.bin \
+record_public() {
+    cp "$2" receipt.new
+    mv -f receipt.new "$STATE/$1.pub"
+}
+
+if [ "$NEXT" != "$ACTIVE" ]; then
+    check_slot "$OLD_AK" "$STATE/$ACTIVE/ak.pub" check
+    check_slot "$OLD_SEALED" "$STATE/$ACTIVE/seal.pub" check
+fi
+# Check both target slots before evicting either object.
+for action in check evict; do
+    check_slot "$AK" "$STATE/$NEXT/ak.pub" "$action"
+    check_slot "$SEALED" "$STATE/$NEXT/seal.pub" "$action"
+done
+if [ "$BOOTSTRAP" = yes ] && [ "$NEXT" != a ]; then signet-tpm --commit-generation a; fi
+if ! printf '%s\n' "$handles" | grep -qi 0x81000001; then
+    provision_tpm signet-tpm tpm2_createprimary -C o -g sha256 -G ecc256 -c srk.ctx >/dev/null
+    provision_tpm signet-tpm tpm2_evictcontrol -C o -c srk.ctx 0x81000001 >/dev/null
+fi
+provision_tpm signet-tpm tpm2_createek -c ek.ctx -G rsa -u ek.pub >/dev/null
+provision_tpm signet-tpm tpm2_createak -C ek.ctx -c ak.ctx -G rsa -g sha256 -s rsassa -f tss -u ak.pub -n ak.name >/dev/null
+record_public "$AK" ak.pub
+provision_tpm signet-tpm tpm2_evictcontrol -C o -c ak.ctx "$AK" >/dev/null
+provision_tpm signet-tpm tpm2_readpublic -c "$AK" -f pem -o ak.pem >/dev/null
+KEY=$(mktemp /dev/shmem/signet-provision.XXXXXX)
+provision_tpm signet-tpm tpm2_getrandom 32 >"$KEY"
+provision_tpm signet-tpm tpm2_createpolicy --policy-pcr -l "$PCRS" -f "$EXPECTED" -L seal.policy >/dev/null
+provision_tpm signet-tpm tpm2_create -C 0x81000001 -L seal.policy -a "fixedtpm|fixedparent" -i "$KEY" \
     -u seal.pub -r seal.priv >/dev/null
-tpm2_load -C 0x81000001 -u seal.pub -r seal.priv -c seal.ctx >/dev/null
-tpm2_evictcontrol -C o -c seal.ctx 0x81010003 >/dev/null
-tpm2_flushcontext -t >/dev/null
+provision_tpm signet-tpm tpm2_load -C 0x81000001 -u seal.pub -r seal.priv -c seal.ctx >/dev/null
+record_public "$SEALED" seal.pub
+provision_tpm signet-tpm tpm2_evictcontrol -C o -c seal.ctx "$SEALED" >/dev/null
+openssl dgst -sha256 "$KEY" | sed 's/.*= //' | cut -c1-16 > key.fingerprint
+rm -f "$KEY" srk.ctx ek.ctx ak.ctx seal.ctx
+KEY=
 
-# The plaintext key never leaves the TPM after this; only its fingerprint is kept.
-openssl dgst -sha256 key.bin | sed 's/.*= //' | cut -c1-16 > key.fingerprint
-rm -f key.bin srk.ctx ek.ctx ak.ctx seal.ctx
-echo "signet-provision: SRK 0x81000001, AK 0x81010002, sealed key 0x81010003 (fingerprint $(cat key.fingerprint))"
+# Enrollment paths follow the same atomic selector as the TPM handles.
+for file in $FILES; do
+    rm -f "$OUT/$file.new"
+    ln -s "$STATE/active/$file" "$OUT/$file.new"
+    mv -f "$OUT/$file.new" "$OUT/$file"
+done
+printf '%s\n' "$NEXT" > generation
+if [ -d "$STATE/$NEXT" ]; then rm -r "$STATE/$NEXT"; fi
+KEEP=yes
+mv "$STAGE" "$STATE/$NEXT"
+STAGE=$STATE/$NEXT
+cd "$STAGE"
+sync
+signet-tpm --commit-generation "$NEXT"
+sync
+if [ "$NEXT" != "$ACTIVE" ]; then
+    check_slot "$OLD_AK" "$STATE/$ACTIVE/ak.pub" evict
+    check_slot "$OLD_SEALED" "$STATE/$ACTIVE/seal.pub" evict
+fi
+echo "signet-provision: SRK 0x81000001, AK $AK, sealed key $SEALED (fingerprint $(cat key.fingerprint))"

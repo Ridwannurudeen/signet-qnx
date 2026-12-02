@@ -7,47 +7,110 @@
 #   quote      ask the guest for a quote over a fresh nonce and verify it on the host
 #   tamper     change one measured byte, reboot, and watch both checks refuse
 #   restore    put the byte back and show the system is trusted again
+#   aarch64    run the aarch64 chain (raw loading by default; SIGNET_BOOT_MODE=uefi opts in)
+#   firmware-root run the UEFI demo, then flip and restore a kernel byte
 #
 # Every verdict is computed by host/signet-verify, outside the guest.
 # Run it inside WSL, from anywhere:  bash host/demo.sh all
 set -euo pipefail
 
-REPO=$(cd "$(dirname "$0")/.." && pwd)
+REPO=$(cd "$(dirname "$0")/.." && pwd -P)
 VM=${SIGNET_VM:-$HOME/vm-signet}
 PORT=${SIGNET_PORT:-2226}
 WORK=${SIGNET_WORK:-$HOME/signet-demo}
+case ${1:-all} in
+aarch64) export SIGNET_ARCH=aarch64le SIGNET_BOOT_MODE=${SIGNET_BOOT_MODE:-raw} ;;
+firmware-root) export SIGNET_ARCH=${SIGNET_ARCH:-x86_64} SIGNET_BOOT_MODE=uefi ;;
+esac
+ARCH=${SIGNET_ARCH:-x86_64}
+BOOT_MODE=${SIGNET_BOOT_MODE:-$([ "$ARCH" = aarch64le ] && echo raw || echo bios)}
+export SIGNET_ARCH=$ARCH SIGNET_BOOT_MODE=$BOOT_MODE
+PCRS=sha256:8,9,10
+EFI=()
+if [ "$BOOT_MODE" = uefi ]; then
+    PCRS=sha256:4,8,9,10
+    EFI=(--efi "$WORK/release.efi")
+fi
 SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p $PORT root@127.0.0.1"
 VERIFY=$REPO/host/signet-verify
 
-guest() { $SSH "$@"; }
-fetch() { $SSH "cat $1" > "$2"; }
-push() { $SSH "cat > $2" < "$1"; }
+guest() {
+    local rc=0
+    local command="$*"
+    local limit=60
+    case $command in 'signet-provision '*) limit=300 ;; esac
+    command=${command//\'/\'\\\'\'}
+    timeout --kill-after=5s "$((limit + 15))s" $SSH "timeout -k 5 $limit sh -c '$command'" || rc=$?
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+        echo "signet-demo: guest command timed out on port $PORT" >&2
+    fi
+    return "$rc"
+}
+fetch() { guest "cat $1" > "$2"; }
+push() { guest "cat > $2" < "$1"; }
 say() { printf '\n== %s\n' "$*"; }
 
 # Reads the live PCRs and the event log, replays one into the other, and writes the
 # reference file named by $1.
 reference() {
-    guest 'tpm2_pcrread -o /tmp/signet-pcrs.bin sha256:8,9,10' >/dev/null
+    guest "TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_pcrread -o /tmp/signet-pcrs.bin $PCRS" >/dev/null
     fetch /dev/shmem/signet-eventlog "$WORK/eventlog"
     fetch /tmp/signet-pcrs.bin "$WORK/pcrs.bin"
-    "$VERIFY" reference --eventlog "$WORK/eventlog" --pcrs "$WORK/pcrs.bin" -o "$1"
+    local efi=("${EFI[@]}")
+    if [ "$#" -gt 1 ]; then efi=(--efi "$2"); fi
+    "$VERIFY" reference --eventlog "$WORK/eventlog" --pcrs "$WORK/pcrs.bin" "${efi[@]}" -o "$1"
 }
 
 # Asks for a quote over a fresh nonce and checks it against the reference named by $1.
 quote() {
-    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$WORK/nonce.hex"
-    push "$WORK/nonce.hex" /tmp/signet-nonce.hex
-    guest 'signet-quote /tmp/signet-nonce.hex /tmp/signet-quote' >/dev/null
-    fetch /tmp/signet-quote/quote.msg "$WORK/quote.msg"
-    fetch /tmp/signet-quote/quote.sig "$WORK/quote.sig"
-    fetch /tmp/signet-quote/eventlog "$WORK/quote-eventlog"
+    local rc=0
+    : > "$WORK/verifier.err" || return 2
+    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$WORK/nonce.hex" || return 2
+    push "$WORK/nonce.hex" /tmp/signet-nonce.hex || return 2
+    guest "signet-quote /tmp/signet-nonce.hex /tmp/signet-quote $PCRS" >/dev/null || return 2
+    fetch /tmp/signet-quote/quote.msg "$WORK/quote.msg" || return 2
+    fetch /tmp/signet-quote/quote.sig "$WORK/quote.sig" || return 2
+    fetch /tmp/signet-quote/eventlog "$WORK/quote-eventlog" || return 2
     "$VERIFY" verify --ak "$WORK/ak.pem" --nonce-file "$WORK/nonce.hex" \
         --quote "$WORK/quote.msg" --sig "$WORK/quote.sig" \
-        --eventlog "$WORK/quote-eventlog" --expected "$1"
+        --eventlog "$WORK/quote-eventlog" --expected "$1" "${EFI[@]}" \
+        2>"$WORK/verifier.err" || rc=$?
+    cat "$WORK/verifier.err" >&2
+    return "$rc"
+}
+
+reject_quote() {
+    local expected=$1 rc=0
+    quote "$WORK/reference-orig.pcrs" || rc=$?
+    if [ "$rc" -ne 1 ] ||
+       ! grep -Fxq "verdict: FAIL, $expected" "$WORK/verifier.err"; then
+        echo "signet-demo: FAIL, expected verifier rejection (1): $expected; got $rc" >&2
+        return 1
+    fi
+}
+
+gate_closed() {
+    if ! tr -d '\r' < "$VM/output/serial.log" |
+       grep -Fx 'signet-gate: key stays sealed: measurements do not match the sealed policy; not starting signet-controller' >/dev/null ||
+       grep -q 'signet-controller: armed' "$VM/output/serial.log"; then
+        echo "signet-demo: FAIL, gate refusal or controller absence not proved" >&2
+        return 1
+    fi
+    echo "signet-gate refused on the tampered boot"
+    echo "no controller armed"
+}
+
+gate_open() {
+    if ! grep -q 'signet-gate: key unsealed; starting signet-controller' "$VM/output/serial.log" ||
+       ! grep -q 'signet-controller: armed' "$VM/output/serial.log"; then
+        echo "signet-demo: FAIL, the restored controller did not start" >&2
+        return 1
+    fi
+    echo "the controller started on the restored boot"
 }
 
 boot() {
-    bash "$REPO/host/stop-vm.sh" >/dev/null 2>&1 || true
+    bash "$REPO/host/stop-vm.sh" >/dev/null
     bash "$REPO/host/run-vm.sh" >/dev/null
     for _ in $(seq 1 60); do
         guest true 2>/dev/null && return 0
@@ -60,13 +123,21 @@ boot() {
 step_build() {
     say "build"
     . "${QNX_SDP:-$HOME/qnx800}/qnxsdp-env.sh" >/dev/null
-    make -C "$REPO" clean all
+    bash "$REPO/host/stop-vm.sh" >/dev/null
+    make -C "$REPO" ARCH="$ARCH" clean all
     bash "$REPO/image/build-image.sh"
+    if [ "${#EFI[@]}" -gt 0 ]; then
+        cp --remove-destination "$VM/output/ifs.bin" "$WORK/release.efi"
+        chmod a-w "$WORK/release.efi"
+    fi
     boot
 }
 
 step_reference() {
     say "reference: replay a boot's event log into PCR 8, 9 and 10"
+    if [ "${#EFI[@]}" -gt 0 ]; then
+        echo "firmware: predict PCR 4 from the release EFI application"
+    fi
     mkdir -p "$WORK"
     reference "$WORK/reference.pcrs"
     cp "$WORK/eventlog" "$WORK/reference-eventlog"
@@ -76,7 +147,7 @@ step_reference() {
 step_provision() {
     say "provision: AK and a key sealed to the reference PCRs"
     push "$WORK/reference.pcrs" /tmp/signet-reference.pcrs
-    guest 'signet-provision /tmp/signet-reference.pcrs /tmp/signet-prov'
+    guest "signet-provision /tmp/signet-reference.pcrs /tmp/signet-prov $PCRS"
     fetch /tmp/signet-prov/ak.pem "$WORK/ak.pem"
     fetch /tmp/signet-prov/key.fingerprint "$WORK/key.fingerprint"
     echo "sealed-key fingerprint: $(cat "$WORK/key.fingerprint")"
@@ -109,18 +180,10 @@ step_tamper() {
         "$(cmp -l "$WORK/tampered.pcrs" "$WORK/reference-orig.pcrs" | wc -l) bytes"
 
     say "the quote from the tampered boot is rejected against the release reference"
-    quote "$WORK/reference-orig.pcrs" && {
-        echo "signet-demo: FAIL, a tampered boot verified" >&2
-        return 1
-    }
+    reject_quote 'PCR 9 differs from the release reference'
 
     say "the sealed key stays shut, so the controller does not start"
-    if grep -q "signet-gate: key stays sealed" "$VM/output/serial.log"; then
-        echo "signet-gate refused on the tampered boot"
-    else
-        echo "signet-demo: FAIL, no refusal on the tampered boot" >&2
-        return 1
-    fi
+    gate_closed
 }
 
 step_restore() {
@@ -130,9 +193,35 @@ step_restore() {
            mv -f /system/bin/signet-controller.new /system/bin/signet-controller
            sync'
     boot
-    grep -q "signet-gate: key unsealed; starting signet-controller" "$VM/output/serial.log" \
-        && echo "the controller started on the restored boot" \
-        || echo "signet-demo: the controller did not start on the restored boot" >&2
+    gate_open
+    quote "$WORK/reference-orig.pcrs"
+}
+
+step_firmware() {
+    say "firmware tamper: flip one procnto-smp-instr byte without rebuilding the image"
+    bash "$REPO/host/stop-vm.sh" >/dev/null
+    . "${QNX_SDP:-$HOME/qnx800}/qnxsdp-env.sh" >/dev/null
+    python3 "$REPO/host/firmware-image.py" flip --vm "$VM" --release "$WORK/release.efi"
+    boot
+    reference "$WORK/firmware-tampered.pcrs" "$VM/output/ifs.bin"
+    if cmp -s <(head -c 32 "$WORK/firmware-tampered.pcrs") <(head -c 32 "$WORK/reference-orig.pcrs"); then
+        echo "signet-demo: FAIL, kernel tamper did not move PCR 4" >&2
+        return 1
+    fi
+    if ! cmp -s <(tail -c +33 "$WORK/firmware-tampered.pcrs") <(tail -c +33 "$WORK/reference-orig.pcrs"); then
+        echo "signet-demo: FAIL, kernel tamper changed PCRs 8-10" >&2
+        return 1
+    fi
+    echo "only PCR 4 moved; PCRs 8-10 match the release"
+    reject_quote 'the firmware PCR 4 prediction does not match the quoted PCR digest'
+    gate_closed
+    say "firmware restore: restore the exact release bytes without rebuilding"
+    bash "$REPO/host/stop-vm.sh" >/dev/null
+    python3 "$REPO/host/firmware-image.py" restore --vm "$VM" --release "$WORK/release.efi"
+    boot
+    reference "$WORK/firmware-restored.pcrs"
+    cmp "$WORK/firmware-restored.pcrs" "$WORK/reference-orig.pcrs"
+    gate_open
     quote "$WORK/reference-orig.pcrs"
 }
 
@@ -153,6 +242,8 @@ provision) step_provision ;;
 quote) step_quote ;;
 tamper) step_tamper ;;
 restore) step_restore ;;
-all) all ;;
-*) echo "usage: $0 [build|reference|provision|quote|tamper|restore|all]" >&2; exit 2 ;;
+all|aarch64) all ;;
+firmware-root) all; step_firmware ;;
+*) echo "usage: $0 [build|reference|provision|quote|tamper|restore|all|aarch64|firmware-root]" >&2
+   exit 2 ;;
 esac

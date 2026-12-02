@@ -6,8 +6,13 @@ remote verifier checks a quoted measurement, and a key sealed to those PCRs only
 when the measurement still matches the one the release was built with.
 
 Signet is an entry in the QNX Global Hackathon 2026, Low-level Software category. It runs
-entirely in QEMU: an x86_64 QNX 8.0 guest with a software TPM 2.0 (swtpm) on the TIS or CRB
-interface. No TPM hardware is needed to run any of it.
+entirely in QEMU: an x86_64 or aarch64 QNX 8.0 guest with a software TPM 2.0 (swtpm),
+using TIS on either architecture or CRB on x86_64. No TPM hardware is needed.
+
+The UEFI paths add a virtual root: firmware measures the release EFI application,
+including the kernel and complete IFS, into PCR 4 before QNX starts. The host predicts that
+PCR from its own release file, and the quote and seal policy include PCRs 4,8,9,10.
+The default BIOS path retains the user-space chain over PCRs 8,9,10.
 
 ## The gap it fills
 
@@ -26,8 +31,8 @@ Signet adds the two missing pieces and a measurement chain on top:
 | TPM driver | `src/devc-tpm/` → `/dev/tpm0` | Resource manager, TIS (PTP FIFO) and CRB interfaces, polled MMIO |
 | TCTI | `src/tcti/tcti-device.c` → `libtss2-tcti-device.so.0` | Standard TCTI so ESYS, tpm2-tools and tabrm can use `/dev/tpm0` |
 | Measurement | `src/measure/signet-measure.c` | Hashes the boot image, the code and the config into PCRs 8-10, writes an event log |
-| Provisioning | `image/bin/signet-provision` | SRK, attestation key, and a secret sealed to PCRs 8-10 |
-| Quoting | `image/bin/signet-quote` | Quotes PCRs 8-10 with the AK over a verifier's nonce |
+| Provisioning | `image/bin/signet-provision` | SRK, attestation key, and a secret sealed to the selected release PCRs |
+| Quoting | `image/bin/signet-quote` | Quotes PCRs 4,8,9,10 on UEFI, or 8,9,10 on BIOS and ARM raw boot, over a verifier's nonce |
 | Gate | `image/bin/signet-gate` | Unseals the secret; refuses to start the protected program when PCRs differ |
 | Application | `src/controller/signet-controller.c` | Stands in for a safety application that must not run on a modified system |
 | Verifier | `host/signet-verify` | Runs outside the guest: verifies the quote signature, replays the log, compares with the release |
@@ -49,10 +54,10 @@ which is also why the demonstration exercises the stack a QNX user would actuall
   |        ^ sealed key   (tpm2_unseal)    |   |  - checks the AK signature|
   |        |                               |   |  - replays the event log  |
   | tpm2-tools ----+                       |   |  - compares with reference|
-  | signet-measure |  TCTI "tabrm"         |   +-------------^-------------+
+  | signet-measure |                       |   +-------------^-------------+
   |                v                       |                 |
-  | tabrm  /dev/tpmrm0  (SDP)              |      quote, signature, log
-  |                |  TCTI device:/dev/tpm0 |                 |
+  | TCTI device:/dev/tpm0                  |      quote, signature, log
+  |                |                       |                 |
   | libtss2-tcti-device.so.0 (Signet)      |                 |
   |                v                       |                 |
   | devc-tpm  /dev/tpm0  (Signet)          |                 |
@@ -63,19 +68,22 @@ which is also why the demonstration exercises the stack a QNX user would actuall
 ```
 
 Boot order, from `image/snippets/post_start.custom`: `devc-tpm` creates `/dev/tpm0`;
-`tabrm` puts the TPM access broker on top of it (`/dev/tpmrm0`) so several clients can share
-sessions; `signet-measure` extends PCRs 8-10; `signet-gate` unseals the controller's key and
-starts it, or refuses.
+`signet-measure` extends PCRs 8-10; `signet-gate` unseals the controller's key and starts
+it, or refuses; then the SDP's `tabrm` broker serves `/dev/tpmrm0` for shared clients.
+Signet uses `device:/dev/tpm0` so boot measurement and key release have independent TPM
+access.
 
 ## What the measurement covers
 
 | PCR | What is measured |
 |---|---|
+| 4 | On the configured UEFI paths, firmware measures the EFI application containing the kernel and complete IFS |
 | 8 | The boot image: every file in `/proc/boot` (startup, drivers, libraries, utilities) |
 | 9 | Signet's own code: the driver, the TCTI, measurement, the gate, and the SDP TSS libraries |
 | 10 | Configuration and policy: the measurement manifest, the broker config, the boot script |
 
-PCRs 0-7 belong to firmware and are left alone; 16-23 are the debug and DRTM ranges.
+PCRs 0-7 belong to firmware; Signet never extends them. PCR 4 joins the UEFI quote and
+seal policy. PCRs 16-23 are the debug and DRTM ranges.
 The event log records one line per measurement, and `host/signet-verify` replays it:
 `PCR = SHA256(PCR || digest)`, starting from zero, exactly as the TPM does it.
 
@@ -95,6 +103,12 @@ Two claims, each proved on the guest:
    the protected application does not start. Restoring the byte restores both.
 
 `host/demo.sh all` runs both, with three boots, end to end.
+`host/demo.sh firmware-root` runs the x86_64 UEFI path and additionally flips one byte
+inside `procnto-smp-instr` in the EFI application, requires unchanged PCRs 8-10 and a
+changed PCR 4, checks verifier rejection and gate refusal, then restores the exact release
+bytes and checks recovery.
+Set `SIGNET_ARCH=aarch64le` with the ARM VM settings in `docs/BUILD.md` to run the
+same firmware-root workflow through the ARM EFI wrapper.
 
 ## Build and run
 
@@ -103,17 +117,32 @@ The step-by-step tutorial: `docs/codelab.md`.
 
 ## Honest scope
 
-- The chain roots in the software TPM and the QEMU firmware. There is no hardware root of
-  trust, no CRTM and no firmware event log; PCRs 0-7 are the firmware's own values.
-- The kernel image is not measured by content, for the imagefs reason above. Everything
-  else in the boot image is.
-- The measurement runs from the boot script, so the measuring code is itself measured into
-  PCR 9. That is what closes the loop for a software-only trust chain, but it cannot
-  bootstrap trust: a system that lies from the first instruction onward is out of scope.
+- The UEFI chain has a virtual root: firmware and the TPM are software controlled by the
+  host. It provides no hardware root or protection against a hostile host or firmware.
+- Firmware's PCR 4 measurement covers the kernel image and complete IFS on the configured
+  UEFI paths. Legacy BIOS and ARM raw boot leave the kernel uncovered because PCR 8 excludes its
+  changing in-memory representation.
+- PCR 4 prediction supports one successful boot-option application: calling action,
+  zero separator, then the PE Authenticode hash. It accepts only unsigned contiguous
+  PE32+ images, rejecting certificates, gaps, overlaps and trailing data. It is not a
+  predictor for arbitrary firmware or fallback boot sequences.
+- The verifier trusts its host-held release EFI file, reference and enrolled AK public key.
+  The demo's first-boot AK transfer is enrollment, not independent proof of device identity.
+- PCRs 8-10 are measured by user-space code from the boot script. Firmware coverage of the
+  IFS does not make later user-space measurements trustworthy against a compromised
+  running kernel, or protect mutable system-partition files before their measurement.
 - Measurement happens once, at boot. A file replaced later in the same boot is not
   caught until the next boot measures it.
+- A release reference covers exact measured bytes. The legacy manifest and gate's
+  success, policy-refusal and absent-key messages retain the previous release's interfaces,
+  but changed Signet binaries, the added IFS tool runner, the reordered boot script and the broker
+  configuration change PCRs 9, 8 and 10. Generate and provision a new reference for this release;
+  a whole reference from the previous release cannot verify these changed inputs.
 - swtpm is a software TPM. The driver talks the same MMIO protocol a discrete TPM uses, on
   both interfaces, but no hardware TPM was part of this build.
+- aarch64 runs measured boot, quoting and the gate over PCRs 8,9,10 using QEMU's direct
+  kernel loader by default. Its opt-in UEFI wrapper requires the configured EL1 QEMU
+  profile and adds firmware PCR 4; see `docs/BUILD.md` for the firmware and boot settings.
 - Counts and any measured values from this machine belong in `docs/*-private.md`, which is
   gitignored: the QNX licence does not allow publishing evaluation results, and QEMU is not
   real-time evidence either way.

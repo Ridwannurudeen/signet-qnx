@@ -21,12 +21,10 @@
 #define STS_DATA_AVAIL 0x10
 #define STS_EXPECT 0x08
 
-/* Spec timeouts A, B and C are 750 ms, 2 s and 200 ms; commands themselves can run long
- * (RSA key generation on a slow part takes tens of seconds). */
+/* Each phase is also capped by the whole exchange deadline. */
 #define TIMEOUT_LOCALITY_MS 750
 #define TIMEOUT_READY_MS 2000
 #define TIMEOUT_VALID_MS 750
-#define TIMEOUT_COMMAND_MS 120000
 
 static uint8_t r8(struct tpm *t, unsigned off) {
     return t->regs[off];
@@ -42,6 +40,9 @@ static uint32_t r32(struct tpm *t, unsigned off) {
 
 static int wait_access(struct tpm *t, uint8_t mask, unsigned ms) {
     uint64_t end = tpm_now_ms() + ms;
+    if (end > t->deadline) {
+        end = t->deadline;
+    }
     while ((r8(t, TIS_ACCESS) & mask) != mask) {
         if (tpm_now_ms() > end) {
             return ETIMEDOUT;
@@ -53,6 +54,9 @@ static int wait_access(struct tpm *t, uint8_t mask, unsigned ms) {
 
 static int wait_sts(struct tpm *t, uint32_t mask, unsigned ms) {
     uint64_t end = tpm_now_ms() + ms;
+    if (end > t->deadline) {
+        end = t->deadline;
+    }
     while ((r32(t, TIS_STS) & mask) != mask) {
         if (tpm_now_ms() > end) {
             return ETIMEDOUT;
@@ -65,6 +69,9 @@ static int wait_sts(struct tpm *t, uint32_t mask, unsigned ms) {
 /* Bytes the FIFO will take or give before we must look at the status again. */
 static size_t wait_burst(struct tpm *t) {
     uint64_t end = tpm_now_ms() + TIMEOUT_VALID_MS;
+    if (end > t->deadline) {
+        end = t->deadline;
+    }
     for (;;) {
         size_t burst = (r32(t, TIS_STS) >> 8) & 0xFFFF;
         if (burst != 0) {
@@ -105,7 +112,7 @@ static int send_cmd(struct tpm *t, const uint8_t *cmd, size_t len) {
 }
 
 static int recv_rsp(struct tpm *t, uint8_t *rsp, size_t max, size_t *rsp_len) {
-    if (wait_sts(t, STS_VALID | STS_DATA_AVAIL, TIMEOUT_COMMAND_MS)) {
+    if (wait_sts(t, STS_VALID | STS_DATA_AVAIL, TPM_COMMAND_TIMEOUT_MS)) {
         return ETIMEDOUT;
     }
     size_t got = 0;
@@ -141,6 +148,7 @@ static int recv_rsp(struct tpm *t, uint8_t *rsp, size_t max, size_t *rsp_len) {
 
 static int tis_transmit(struct tpm *t, const uint8_t *cmd, size_t len, uint8_t *rsp, size_t rsp_max,
                         size_t *rsp_len) {
+    t->deadline = tpm_now_ms() + TPM_COMMAND_TIMEOUT_MS;
     w8(t, TIS_ACCESS, ACCESS_REQUEST_USE);
     if (wait_access(t, ACCESS_VALID | ACCESS_ACTIVE, TIMEOUT_LOCALITY_MS)) {
         return ETIMEDOUT;

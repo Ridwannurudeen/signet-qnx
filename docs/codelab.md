@@ -12,6 +12,10 @@ Steps 1-2 are setup; steps 3-10 are the lab. Run the commands in a bash shell on
 host, from the repository root. Commands sent through ssh run on the guest. Keep the same
 host shell open so the lab directory stays set.
 
+This lab uses the default x86_64 BIOS path and PCRs 8,9,10. Its kernel image is outside
+that user-space measurement chain. The x86_64 UEFI follow-on at the end adds firmware's
+measurement of the kernel and complete IFS into PCR 4.
+
 ---
 
 ## Step 0. What you need
@@ -56,8 +60,10 @@ bash image/build-image.sh
 bash host/run-vm.sh
 ```
 
-`make` cross-compiles the QNX binaries with `qcc -Vgcc_ntox86_64` into `build/`.
+`make` cross-compiles the QNX binaries with `qcc -Vgcc_ntox86_64` into `build/x86_64/`.
 `image/build-image.sh` copies them, plus the SDP's TCG stack, into a `mkqnximage` image.
+The tool runner `signet-tpm` lives in the IFS at `/proc/boot/signet-tpm`, which PCR 8
+measures without changing the legacy PCR 10 manifest paths.
 
 Check what the boot did:
 
@@ -146,11 +152,11 @@ against a character device that returns one response at a time.
 Two ways to use it:
 
 ```bash
-# straight to the driver, no broker
-ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=device:/dev/tpm0 tpm2_getrandom 16 | xxd'
+# the default direct-device path
+ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_getrandom 16 | xxd'
 
-# through the SDP's TPM access broker, which is what the boot script uses
-ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=tabrm tpm2_getrandom 16 | xxd'
+# the optional SDP broker path for shared clients
+ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=tabrm signet-tpm tpm2_getrandom 16 | xxd'
 ```
 
 > **The one trap in this step.** `tabrm` looks for its TCTI module and its config by name:
@@ -166,9 +172,12 @@ ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=tabrm tpm2_getrandom 16 | xxd'
 > `libtss2-tcti-tabrm.so.0`, while the SDP ships the same library as `libtcti_tabrm.so.1`.
 > `image/build-image.sh` installs it under both names.
 
-`tabrm` matters because it is a resource manager: it manages sessions and
-transient objects so several processes can use one TPM without stepping on each other. The
-measurement, the provisioning tool and the gate all go through it.
+Signet uses `device:/dev/tpm0` so boot measurement and key release have independent TPM
+access. Provisioning and the gate track and flush their own sessions and transient
+objects; measurement and quoting allocate neither. An uncatchable kill between
+allocation and recording a handle can require manual recovery. The optional `tabrm`
+path provides session and transient-object management for shared
+clients. See `docs/measurement.md` for the boot order and runtime access model.
 
 ## Step 6. Measure the boot
 
@@ -191,14 +200,14 @@ and appends `<pcr> <digest> <path>` to `/dev/shmem/signet-eventlog`. Look at it:
 
 ```bash
 ssh -p 2226 root@127.0.0.1 'head /dev/shmem/signet-eventlog'
-ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=tabrm tpm2_pcrread sha256:8,9,10'
+ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_pcrread sha256:8,9,10'
 ```
 
-Run the measurement by hand and watch the same PCRs move:
+With no other TPM clients running, run the measurement by hand and watch the same PCRs move:
 
 ```bash
 ssh -p 2226 root@127.0.0.1 'signet-measure /system/etc/signet/measure.list'
-ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=tabrm tpm2_pcrread sha256:8,9,10'
+ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_pcrread sha256:8,9,10'
 ```
 
 **Reboot now, before step 7.** The second run extended PCRs 8-10 again. A reference
@@ -224,7 +233,7 @@ It becomes evidence when the TPM's signed digest of the PCRs equals the digest t
 produces.
 
 ```bash
-ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=tabrm tpm2_pcrread -o /tmp/pcrs.bin sha256:8,9,10'
+ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_pcrread -o /tmp/pcrs.bin sha256:8,9,10'
 scp -P 2226 root@127.0.0.1:/dev/shmem/signet-eventlog "$LAB/"
 scp -P 2226 root@127.0.0.1:/tmp/pcrs.bin "$LAB/"
 python3 host/signet-verify reference --eventlog "$LAB/signet-eventlog" \
@@ -310,7 +319,7 @@ Keep `reference.pcrs`: it is still the release reference. Replay the tampered bo
 separate file, so it cannot replace the values the secret was sealed to:
 
 ```bash
-ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=tabrm tpm2_pcrread -o /tmp/pcrs.bin sha256:8,9,10'
+ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_pcrread -o /tmp/pcrs.bin sha256:8,9,10'
 scp -P 2226 root@127.0.0.1:/dev/shmem/signet-eventlog "$LAB/"
 scp -P 2226 root@127.0.0.1:/tmp/pcrs.bin "$LAB/"
 python3 host/signet-verify reference --eventlog "$LAB/signet-eventlog" \
@@ -319,8 +328,8 @@ grep 'signet-gate:' ~/vm-signet/output/serial.log
 ```
 
 The replay passes because the tampered boot's log is internally consistent. The boot log
-shows `signet-gate: key stays sealed: measurements do not match the sealed policy; not
-starting signet-controller`.
+shows `signet-gate: key stays sealed: measurements do not match the sealed policy;
+not starting signet-controller`.
 
 Repeat the commands in step 9. Verification must exit non-zero with `verdict: FAIL, PCR 9
 differs from the release reference`. Do not repeat step 8: provisioning now would bind a
@@ -347,10 +356,30 @@ quote verifies with `verdict: PASS` against the same release reference.
 
 - **Hardware.** The driver speaks the same TIS/CRB protocol a discrete TPM uses; an SPI or
   LPC TPM module would replace the MMIO mapping in `src/devc-tpm/`, not the protocol code.
-- **A root of trust.** Measure the kernel before it runs. That is startup or firmware work,
-  not user space; `docs/measurement.md` explains the boundary.
+- **A virtual firmware root.** Run the x86_64 UEFI follow-on below to add PCR 4 coverage
+  of the kernel and complete IFS; `docs/measurement.md` explains the remaining boundaries.
 - **Policy that survives an update.** Sealing to exact PCR values means every legitimate
   change needs a re-provision. A real deployment would seal to a signing key and authorise
   new measurements with `TPM2_PolicyAuthorize`.
 - **More of the TPM.** The same driver carries any command: NV storage for counters, HMAC
   sessions, `TPM2_Certify` for keys, EK certificates for remote identity.
+
+## Follow-on: firmware measures the boot image
+
+With the firmware prerequisites in `BUILD.md`, use a separate VM and work directory:
+
+```bash
+SIGNET_VM=$HOME/vm-signet-uefi SIGNET_WORK=$HOME/signet-demo-uefi SIGNET_PORT=2226 \
+    bash host/demo.sh firmware-root
+SIGNET_VM=$HOME/vm-signet-uefi SIGNET_PORT=2226 bash host/stop-vm.sh
+```
+
+This selects x86_64 UEFI, quotes and seals PCRs 4,8,9,10, and flips an ELF header padding
+byte inside `procnto-smp-instr` in the firmware-measured EFI application. The kernel is
+excluded from PCR 8; the trial requires PCRs 8-10 to equal the release and PCR 4 alone to
+change before checking rejection and gate refusal. The host predicts PCR 4 from its
+immutable release EFI file using the fixed successful boot profile; the changed image
+must fail verification and keep the gate shut, and exact restoration must recover both.
+Manual `reference` and `verify` calls require `--efi release.efi`; use `sha256:4,8,9,10`
+when reading the guest PCRs. Trust the initial AK enrollment and host release inputs.
+The root remains virtual because the host controls firmware and the software TPM.

@@ -14,6 +14,7 @@
  */
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,7 @@
 #include <openssl/evp.h>
 #include <tss2/tss2_esys.h>
 #include <tss2/tss2_tctildr.h>
+#include "signet-broker.h"
 
 #define SHA256_LEN 32
 /* PCRs 0-7 belong to firmware; 16 is the debug PCR and 17-22 belong to DRTM. */
@@ -32,6 +34,8 @@
 static ESYS_CONTEXT *esys;
 static FILE *log_file;
 static unsigned measured;
+
+#define COMPLETION_PATH "/dev/shmem/signet-measure.complete"
 
 /* Paths the manifest excludes. The list is small and fixed; it exists for platform
  * files whose bytes are not reproducible, never for hiding our own code. */
@@ -91,12 +95,15 @@ static int measure_file(unsigned pcr, const char *path) {
         fprintf(stderr, "signet-measure: PCR_Extend %u for %s: rc 0x%x\n", pcr, path, rc);
         return -1;
     }
-    fprintf(log_file, "%u ", pcr);
+    int err = fprintf(log_file, "%u ", pcr) < 0;
     for (int i = 0; i < SHA256_LEN; i++) {
-        fprintf(log_file, "%02x", md[i]);
+        err |= fprintf(log_file, "%02x", md[i]) < 0;
     }
-    fprintf(log_file, " %s\n", path);
-    fflush(log_file);
+    err |= fprintf(log_file, " %s\n", path) < 0;
+    if (fflush(log_file) != 0 || ferror(log_file) || err) {
+        fprintf(stderr, "signet-measure: event log write for %s failed\n", path);
+        return -1;
+    }
     measured++;
     return 0;
 }
@@ -198,7 +205,11 @@ static int measure_manifest(const char *manifest) {
 }
 
 int main(int argc, char **argv) {
-    const char *tcti_conf = "tabrm";
+    if (unlink(COMPLETION_PATH) != 0 && errno != ENOENT) {
+        perror("signet-measure: remove completion marker");
+        return 1;
+    }
+    const char *tcti_conf = SIGNET_DEVICE_TCTI;
     const char *log_path = "/dev/shmem/signet-eventlog";
     int c;
     while ((c = getopt(argc, argv, "T:l:")) != -1) {
@@ -235,9 +246,22 @@ int main(int argc, char **argv) {
         return 1;
     }
     int err = measure_manifest(argv[optind]);
-    fclose(log_file);
+    if (fclose(log_file) != 0) {
+        perror("signet-measure: event log close");
+        err = -1;
+    }
     Esys_Finalize(&esys);
     Tss2_TctiLdr_Finalize(&tcti);
+    if (err == 0) {
+        int fd = open(COMPLETION_PATH, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (fd == -1 || close(fd) != 0) {
+            perror("signet-measure: completion marker");
+            if (fd != -1) {
+                unlink(COMPLETION_PATH);
+            }
+            err = -1;
+        }
+    }
     printf("signet-measure: %u files measured%s\n", measured, err ? ", stopped on error" : "");
     return err != 0;
 }

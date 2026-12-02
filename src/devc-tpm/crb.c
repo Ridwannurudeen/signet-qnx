@@ -28,7 +28,6 @@
 
 #define TIMEOUT_LOCALITY_MS 750
 #define TIMEOUT_READY_MS 2000
-#define TIMEOUT_COMMAND_MS 120000
 
 static uint32_t r32(struct tpm *t, unsigned off) {
     return *(volatile uint32_t *)(t->regs + off);
@@ -41,6 +40,9 @@ static void w32(struct tpm *t, unsigned off, uint32_t v) {
 /* Waits until (reg & mask) == want. */
 static int wait_reg(struct tpm *t, unsigned off, uint32_t mask, uint32_t want, unsigned ms) {
     uint64_t end = tpm_now_ms() + ms;
+    if (end > t->deadline) {
+        end = t->deadline;
+    }
     while ((r32(t, off) & mask) != want) {
         if (tpm_now_ms() > end) {
             return ETIMEDOUT;
@@ -64,7 +66,7 @@ static int exchange(struct tpm *t, const uint8_t *cmd, size_t len, uint8_t *rsp,
         t->cmd_buf[i] = cmd[i];
     }
     w32(t, CRB_CTRL_START, 1);
-    if (wait_reg(t, CRB_CTRL_START, 1, 0, TIMEOUT_COMMAND_MS)) {
+    if (wait_reg(t, CRB_CTRL_START, 1, 0, TPM_COMMAND_TIMEOUT_MS)) {
         return ETIMEDOUT;
     }
     if (r32(t, CRB_CTRL_STS) & CTRL_STS_ERROR) {
@@ -88,6 +90,7 @@ static int exchange(struct tpm *t, const uint8_t *cmd, size_t len, uint8_t *rsp,
 
 static int crb_transmit(struct tpm *t, const uint8_t *cmd, size_t len, uint8_t *rsp, size_t rsp_max,
                         size_t *rsp_len) {
+    t->deadline = tpm_now_ms() + TPM_COMMAND_TIMEOUT_MS;
     w32(t, CRB_LOC_CTRL, LOC_CTRL_REQUEST);
     if (wait_reg(t, CRB_LOC_STS, LOC_STS_GRANTED, LOC_STS_GRANTED, TIMEOUT_LOCALITY_MS)) {
         return ETIMEDOUT;

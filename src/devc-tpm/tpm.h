@@ -11,6 +11,8 @@
 /* Largest command or response we accept; TPM2_GetCapability reports 4096 on most parts. */
 #define TPM_BUFSIZE 4096
 #define TPM_HEADER_SIZE 10
+/* Includes locality, command transfer and response; below signet-tpm's watchdog. */
+#define TPM_COMMAND_TIMEOUT_MS 25000
 
 /* PC Client PTP: locality 0 registers start here on x86, one 4 KB page per locality. */
 #define TPM_DEFAULT_BASE 0xFED40000ULL
@@ -26,6 +28,7 @@ struct tpm {
     volatile uint8_t *rsp_buf;
     uint32_t cmd_size;
     uint32_t rsp_size;
+    uint64_t deadline;
     const char *name;
     /* Sends one whole command and collects one whole response. Returns an errno value. */
     int (*transmit)(struct tpm *t, const uint8_t *cmd, size_t len, uint8_t *rsp, size_t rsp_max,

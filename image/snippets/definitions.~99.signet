@@ -1,0 +1,13 @@
+#if defined(IMAGE_TYPE_uefi)
+#if defined(OPT_ARCH_x86_64)
+// Keep the fixed-address application above the firmware's reserved volume.
+#undef __BOOT_ADDR__
+#define __BOOT_ADDR__ 32m
+#elif defined(OPT_ARCH_aarch64le)
+// The EFI wrapper carries the raw payload under the architecture's fallback name.
+#define BOOTx64 BOOTAA64
+#undef __VIRTUAL__
+#define __VIRTUAL__ aarch64le,raw
+#define __STARTUP_OPTS__
+#endif
+#endif

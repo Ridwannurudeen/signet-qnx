@@ -1,15 +1,42 @@
 #!/bin/bash
-# Builds the Signet QNX 8.0 x86_64 guest with mkqnximage in $SIGNET_VM (default ~/vm-signet).
+# Builds the Signet QNX 8.0 guest with mkqnximage in $SIGNET_VM (default ~/vm-signet).
 # The image carries the SDP's own TCG stack (TSS libraries, tabrm, tpm2-tools) plus the
 # Signet binaries from build/. Run `make` first. Nothing here is copied into the repo.
 set -euo pipefail
+export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-946684800}
 
-REPO=$(cd "$(dirname "$0")/.." && pwd)
+REPO=$(cd "$(dirname "$0")/.." && pwd -P)
 VM=${SIGNET_VM:-$HOME/vm-signet}
+ARCH=${SIGNET_ARCH:-x86_64}
+BOOT_MODE=${SIGNET_BOOT_MODE:-bios}
+case $ARCH in
+x86_64) ;;
+aarch64le)
+    BOOT_MODE=${SIGNET_BOOT_MODE:-raw}
+    : "${SIGNET_TPM_BASE:?set SIGNET_TPM_BASE to the platform TPM MMIO address}"
+    [[ $SIGNET_TPM_BASE =~ ^0x[0-9a-fA-F]+$ ]] || { echo "invalid SIGNET_TPM_BASE" >&2; exit 2; }
+    ;;
+*) echo "SIGNET_ARCH must be x86_64 or aarch64le" >&2; exit 2 ;;
+esac
+case $ARCH:$BOOT_MODE in x86_64:bios|x86_64:uefi|aarch64le:raw|aarch64le:uefi) ;;
+*) echo "unsupported architecture and boot mode" >&2
+    exit 2
+esac
 source "${QNX_SDP:-$HOME/qnx800}/qnxsdp-env.sh" >/dev/null
+
+if [ -f "$VM/output/qemu.pid" ]; then
+    echo "stop the guest before rebuilding its image" >&2
+    exit 1
+fi
 
 mkdir -p "$VM/local/snippets"
 SNIP=$VM/local/snippets
+: > "$SNIP/boot_files.custom"
+echo "[perms=0755] signet-tpm=$REPO/build/$ARCH/signet-tpm" > "$SNIP/ifs_files.custom"
+cp "$REPO/image/etc/signet/measure.list" "$VM/local/signet-measure.list"
+if [ "$BOOT_MODE" = uefi ]; then
+    echo '10 /system/etc/signet/pcrs' >> "$VM/local/signet-measure.list"
+fi
 
 # The SDP's TCG package. mkqnximage's own --tcg option also wants an in-process TPM
 # simulator and a TPM driver framework that this SDP does not ship, so list the files here.
@@ -26,25 +53,53 @@ SNIP=$VM/local/snippets
     echo "lib/libtss2-tcti-tabrm.so.0=lib/libtcti_tabrm.so.1"
     echo "lib/dll/tabrm_rm_mod_intel.so=lib/dll/tabrm_rm_mod_intel.so"
     echo "[perms=0755] bin/tabrm=sbin/tabrm"
-    for f in "$QNX_TARGET"/x86_64/usr/bin/tpm2_*; do
+    for f in "$QNX_TARGET"/"$ARCH"/usr/bin/tpm2_*; do
         case $f in *.sym) continue ;; esac
         echo "[perms=0755] bin/${f##*/}=usr/bin/${f##*/}"
     done
     echo "# Signet"
     for f in devc-tpm tpmprobe signet-measure signet-controller; do
-        echo "[perms=0755] bin/$f=$REPO/build/$f"
+        echo "[perms=0755] bin/$f=$REPO/build/$ARCH/$f"
     done
     for f in signet-gate signet-provision signet-quote; do
         echo "[perms=0755] bin/$f=$REPO/image/bin/$f"
     done
-    echo "lib/libtss2-tcti-device.so.0=$REPO/build/libtss2-tcti-device.so.0"
+    echo "lib/libtss2-tcti-device.so.0=$REPO/build/$ARCH/libtss2-tcti-device.so.0"
     echo "etc/tabrm.cfg=$REPO/image/etc/tabrm.cfg"
-    echo "etc/signet/measure.list=$REPO/image/etc/signet/measure.list"
+    echo "etc/signet/measure.list=$VM/local/signet-measure.list"
+    echo "etc/signet/pcrs=$VM/local/signet-pcrs"
 } > "$SNIP/system_files.custom"
 
 cp "$REPO/image/snippets/post_start.custom" "$REPO/image/snippets/profile.custom" "$SNIP/"
+cp "$REPO/image/snippets/definitions.~99.signet" "$SNIP/"
+if [ "$ARCH" = aarch64le ]; then
+    sed -i "s/^devc-tpm$/devc-tpm -a $SIGNET_TPM_BASE -i tis/" "$SNIP/post_start.custom"
+    if [ "$BOOT_MODE" = raw ]; then
+        sed -i '/^devc-tpm /a signet-tpm tpm2_startup -c' "$SNIP/post_start.custom"
+    fi
+fi
+if [ "$BOOT_MODE" = uefi ]; then
+    echo sha256:4,8,9,10 > "$VM/local/signet-pcrs"
+else
+    echo sha256:8,9,10 > "$VM/local/signet-pcrs"
+fi
 
 cd "$VM"
+SDK_BOOT_MODE=$BOOT_MODE
+case $BOOT_MODE in bios|raw) SDK_BOOT_MODE=default ;; esac
 # --clean: mkqnximage otherwise rebuilds only when its options change, not when files do.
-mkqnximage --clean --type=qemu --arch=x86_64 --hostname=signet --ssh-ident="$HOME/.ssh/id_ed25519.pub" \
-    --cpu=2 --ram=1G --sys-size=80 --data-size=100
+TOOLS=$(mktemp -d)
+trap 'rm -f "$TOOLS"/{mkifs,mkqnx6fsimg,mkfatfsimg,diskimage}; rmdir "$TOOLS"' EXIT
+for tool in mkifs mkqnx6fsimg mkfatfsimg diskimage; do
+    install -m 0755 "$REPO/image/repro-image.py" "$TOOLS/$tool"
+done
+if ! df -Pk -- . | awk 'NR > 1 && $4 < 1048576 { low = 1 } END { exit low }'; then
+    echo "image build requires 1 GiB free in the build directory" >&2
+    exit 1
+fi
+PATH="$TOOLS:$PATH" SIGNET_REPO="$REPO" SIGNET_ARCH="$ARCH" SIGNET_BOOT_MODE="$BOOT_MODE" \
+    mkqnximage --clean --noprompt --type=qemu --arch="$ARCH" --boot-mode="$SDK_BOOT_MODE" --hostname=signet --ssh-ident="$HOME/.ssh/id_ed25519.pub" \
+        --sshd-pregen=no --macaddr=02:00:00:53:47:01 --cpu=2 --ram=1G --sys-size=80 --data-size=100
+if [ "$ARCH" = aarch64le ] && [ "$BOOT_MODE" = uefi ]; then
+    bash "$REPO/image/build-arm-uefi.sh"
+fi
