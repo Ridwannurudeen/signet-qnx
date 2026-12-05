@@ -1,13 +1,16 @@
 import contextlib
 import errno
+import fcntl
 import importlib.util
 import io
 import os
 from pathlib import Path
 import select
 import signal
+import struct
 import subprocess
 import tempfile
+import termios
 import time
 from types import SimpleNamespace
 import unittest
@@ -90,6 +93,7 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(path, "output/qemu.pid") && getenv("SIGNET_TEST_QEMU_EARLY")) mode = "early";
     if (!strcmp(mode, "early")) return 1;
+    int peer = !strcmp(path, "output/qemu.pid") && getenv("SIGNET_TEST_QEMU_PEER");
     int qemu = !strncmp(mode, "qemu", 4), swtpm = !strncmp(mode, "swtpm", 5);
     int pipefd[2] = {-1, -1};
     if ((qemu || swtpm) && pipe(pipefd)) return 2;
@@ -151,7 +155,7 @@ int main(int argc, char **argv) {
     close(STDOUT_FILENO);
     close(STDERR_FILENO);
     if (diskpath && open(diskpath, O_RDONLY) < 0) return 2;
-    record(marker, "");
+    if (!peer) record(marker, "");
     if (!strcmp(mode, "qemu-two") || !strcmp(mode, "qemu-foreign")) {
         pid = fork();
         if (pid < 0) return 2;
@@ -186,6 +190,20 @@ int main(int argc, char **argv) {
             if (!access(trigger, F_OK)) execl("/bin/sleep", "sleep", "60", (char *)NULL);
         }
         usleep(10000);
+    }
+    if (!strcmp(mode, "unlink-wait")) {
+        unlink(path);
+        usleep(1000000);
+        return 0;
+    }
+    if (peer && marker) {
+        FILE *peer_file = fopen(marker, "r");
+        if (peer_file) {
+            long peer_pid = 0;
+            if (fscanf(peer_file, "%ld", &peer_pid) == 1 && peer_pid > 0)
+                kill((pid_t)peer_pid, SIGTERM);
+            fclose(peer_file);
+        }
     }
     if (strcmp(mode, "retain")) unlink(path);
     return !strcmp(mode, "nonzero") ? 1 : 0;
@@ -1898,7 +1916,7 @@ class VtpmLauncherTests(unittest.TestCase):
         try:
             stdin.write(byte)
             stdin.flush()
-        except (BrokenPipeError, OSError):
+        except BrokenPipeError:
             pass  # the supervisor may already have exited on the failure under test
 
     def test_peer_stopped_daemon_exit_then_shutdown_is_a_clean_stop(self):
@@ -1915,10 +1933,29 @@ class VtpmLauncherTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertFalse(self.pidfile.exists())
 
-    def test_stage_one_peer_stop_then_shutdown_while_daemon_alive_is_clean(self):
+    def test_stage_two_peer_stop_then_shutdown_while_daemon_alive_is_clean(self):
         child = self.start(stage=1)
         fd = self.ready(child)
         self.write_command(child, "p")
+        self.write_command(child, "s")
+        code, output = self.finish(child)
+        self.assertEqual(code, 0, output)
+        self.assert_exited(fd)
+        self.assertFalse(self.pidfile.exists())
+
+    def test_peer_stop_with_daemon_unlinked_pidfile_before_exit_is_clean(self):
+        # A peer-stopped daemon may unlink its pidfile and then linger before it
+        # exits cleanly (swtpm removes its pidfile before the process exits).
+        # "s" can land inside that window: the supervisor must wait for the exit
+        # within the bound instead of failing on the temporarily missing pidfile.
+        child = self.start(mode="unlink-wait", stage=1, timeout="5")
+        fd = self.ready(child)
+        self.write_command(child, "p")
+        signal.pidfd_send_signal(fd, signal.SIGTERM)
+        deadline = time.monotonic() + 5
+        while os.path.lexists(self.pidfile):
+            self.assertLess(time.monotonic(), deadline, "daemon did not unlink its pidfile")
+            time.sleep(0.01)
         self.write_command(child, "s")
         code, output = self.finish(child)
         self.assertEqual(code, 0, output)
@@ -1964,6 +2001,13 @@ class VtpmLauncherTests(unittest.TestCase):
         child = self.start(mode="nonzero", stage=1)
         fd = self.ready(child)
         self.write_command(child, "p")
+        # The supervisor must consume "p" before the stop: otherwise the nonzero
+        # exit is seen in the same wake and the pidfd branch masks the "s"
+        # coincidence the test is meant to exercise.
+        stdin = child.stdin
+        assert stdin is not None
+        while struct.unpack("i", fcntl.ioctl(stdin.fileno(), termios.FIONREAD, b"\0" * 4))[0]:
+            time.sleep(0.001)
         os.kill(child.pid, signal.SIGSTOP)
         signal.pidfd_send_signal(fd, signal.SIGTERM)
         self.assert_exited(fd)
@@ -2035,9 +2079,10 @@ class VtpmLauncherTests(unittest.TestCase):
         executable = tools / "usr/bin/qemu-system-aarch64"
         executable.parent.mkdir(parents=True)
         executable.symlink_to(self.child)
-        for stage, early in ((0, False), (1, False), (0, True), (1, True)):
-            with self.subTest(stage=stage, early=early):
-                suffix = f"{stage}-{early}"
+        for stage, early, peer in ((0, False, False), (1, False, True), (0, True, False),
+                                   (1, True, False), (0, False, True)):
+            with self.subTest(stage=stage, early=early, peer=peer):
+                suffix = f"{stage}-{early}-{peer}"
                 vm = self.work / f"vm{suffix}"
                 (vm / "output").mkdir(parents=True)
                 (vm / "output/disk-qemu.vmdk").write_bytes(b"allocated disk")
@@ -2049,10 +2094,19 @@ class VtpmLauncherTests(unittest.TestCase):
                            SIGNET_SWTPM=str(self.child), SIGNET_ARM_TOOLS=str(tools), SIGNET_STAGE2=str(stage))
                 if early:
                     env["SIGNET_TEST_QEMU_EARLY"] = "1"
+                if peer:
+                    # The fake QEMU's SIGTERM handler signals the marker-recorded fake
+                    # swtpm to exit on its own, as the -tpmdev teardown does in stage 2.
+                    env["SIGNET_TEST_QEMU_PEER"] = "1"
+                    env["SIGNET_TEST_MARKER"] = str(self.work / f"owned.pid-{suffix}")
                 result = subprocess.run(["bash", str(script), "--run-only"], env=env,
                                         capture_output=True, text=True, timeout=10)
-                if early:
-                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                if early or (peer and stage == 0):
+                    # A failed run must still exit with a real positive status, not
+                    # die of a signal: without `trap '' PIPE`, writing "s" to the
+                    # already-exited QEMU supervisor kills the shell with SIGPIPE
+                    # (Python returncode -13, i.e. shell status 141).
+                    self.assertGreater(result.returncode, 0, result.stdout + result.stderr)
                 else:
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertFalse((vm / "output/qemu.pid").exists())

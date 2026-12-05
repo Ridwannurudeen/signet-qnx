@@ -373,7 +373,11 @@ def supervise(path, command, timeout, diskpath):
                     elif byte not in (b"", b"s"):
                         raise ValueError("invalid supervisor command")
                     else:
-                        if process.exited():
+                        # A peer-stopped daemon removes its pidfile before it exits.
+                        # If "s" lands in that window, wait for the exit inside the
+                        # bound so the finally-block pidfile check sees a departed
+                        # process, then apply the shutdown gate as usual.
+                        if process.exited(timeout if peer_stopping and not os.path.lexists(path) else 0):
                             shutdown_gate()
                         break
                 if process.fd in readable:

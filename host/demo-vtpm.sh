@@ -35,18 +35,18 @@ cleanup() {
     # Announce to the backend supervisor that the peer (QEMU) is about to stop,
     # so a peer-driven daemon exit that follows is accepted as a normal stop.
     if [ -n "$backend_supervisor" ] && [[ $STAGE2 = 1 ]]; then
-        printf p >&"$backend_input" || status=1
+        printf p >&"$backend_input" || { [ "$status" -ne 0 ] || status=1; }
     fi
     if [ -n "$qemu_supervisor" ]; then
-        cp "$SIGNET_VM/output/serial.log" "$SIGNET_WORK/serial.log" || status=1
-        printf s >&"$qemu_input" || status=1
+        cp "$SIGNET_VM/output/serial.log" "$SIGNET_WORK/serial.log" || { [ "$status" -ne 0 ] || status=1; }
+        printf s >&"$qemu_input" || { [ "$status" -ne 0 ] || status=1; }
         exec {qemu_input}>&-
-        wait "$qemu_supervisor" || status=1
+        wait "$qemu_supervisor" || { [ "$status" -ne 0 ] || status=1; }
     fi
     if [ -n "$backend_supervisor" ]; then
-        printf s >&"$backend_input" || status=1
+        printf s >&"$backend_input" || { [ "$status" -ne 0 ] || status=1; }
         exec {backend_input}>&-
-        wait "$backend_supervisor" || status=1
+        wait "$backend_supervisor" || { [ "$status" -ne 0 ] || status=1; }
     fi
     exit "$status"
 }
