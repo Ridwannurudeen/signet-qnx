@@ -338,6 +338,9 @@ def cmd_verify(args):
         print("verdict: FAIL, signature does not verify", file=sys.stderr)
         return 1
     quoted_nonce, selections, signed_digest = parse_attest(msg)
+    if getattr(args, "require_signet_pcrs", False) and selections != [(TPM_ALG_SHA256, [8, 9, 10])]:
+        print("verdict: FAIL, the quote must select exactly SHA-256 PCRs 8,9,10", file=sys.stderr)
+        return 1
     if quoted_nonce != nonce:
         print("verdict: FAIL, the quote answers a different nonce", file=sys.stderr)
         return 1
@@ -396,6 +399,8 @@ def main():
 
     v = sub.add_parser("verify", help="check a quote and its event log")
     v.add_argument("--ak", required=True, help="attestation key, PEM")
+    v.add_argument("--require-signet-pcrs", action="store_true",
+                   help="require exactly SHA-256 PCRs 8,9,10 in the signed quote")
     g = v.add_mutually_exclusive_group(required=True)
     g.add_argument("--nonce", help="the nonce, hex")
     g.add_argument("--nonce-file", help="file holding the nonce as hex")

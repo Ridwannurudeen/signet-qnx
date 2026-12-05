@@ -1,0 +1,36 @@
+diff --git a/src/tpm2/RuntimeProfile.c b/src/tpm2/RuntimeProfile.c
+index 59c99e9..b5ea31a 100644
+--- a/src/tpm2/RuntimeProfile.c
++++ b/src/tpm2/RuntimeProfile.c
+@@ -47,0 +48 @@
++#include <string.h>
+@@ -257 +258 @@ RuntimeProfileDedupStrItems(char *input)
+-        comma = index(pos, ',');
++        comma = strchr(pos, ',');
+@@ -263 +264 @@ RuntimeProfileDedupStrItems(char *input)
+-        equals = index(pos, '=');
++        equals = strchr(pos, '=');
+@@ -288 +289 @@ RuntimeProfileDedupStrItems(char *input)
+-                ncomma = index(dup, ',');
++                ncomma = strchr(dup, ',');
+diff --git a/src/tpm2/TpmProfile_Common.h b/src/tpm2/TpmProfile_Common.h
+index 15fb8f6..b423e13 100644
+--- a/src/tpm2/TpmProfile_Common.h
++++ b/src/tpm2/TpmProfile_Common.h
+@@ -88,0 +89,2 @@
++#elif defined __QNXNTO__
++# include <gulliver.h>
+@@ -108,0 +111,6 @@
++#elif defined __QNXNTO__
++ #if defined(__LITTLEENDIAN__)
++  #define  BIG_ENDIAN_TPM       NO
++ #elif defined(__BIGENDIAN__)
++  #define  BIG_ENDIAN_TPM       YES
++ #endif
+diff --git a/src/tpm2/Volatile.c b/src/tpm2/Volatile.c
+index cb45842..cf22c44 100644
+--- a/src/tpm2/Volatile.c
++++ b/src/tpm2/Volatile.c
+@@ -42,0 +43,2 @@
++#elif defined __QNXNTO__
++# include <gulliver.h>
