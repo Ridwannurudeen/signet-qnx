@@ -115,6 +115,69 @@ same firmware-root workflow through the ARM EFI wrapper.
 Requirements, image build, the demo and troubleshooting: `docs/BUILD.md`.
 The step-by-step tutorial: `docs/codelab.md`.
 
+## Verify an evidence bundle without QNX
+
+`host/verify_evidence.py` captures exported local files, packages them, and independently
+checks a bundle with no QNX, TPM, VM, SSH or listening port. Three profiles are supported:
+`signet-baseline-pcr8-10-v1` (SHA-256 PCRs 8/9/10), `signet-firmware-root-v1` (PCRs 4/8/9/10)
+and `signet-vtpm-v1` (PCRs 8/9/10 through the `qvm` virtual TPM device). Supply the expected
+profile, the source commit, the public-AK file hash and the release-reference hash
+independently of the bundle; the gate profiles also take the sealed-key fingerprint, and the
+firmware profile takes the release EFI application's Authenticode SHA-256, never the image.
+The tool re-runs the pinned `host/signet-verify` and rejects any change to the signed quote,
+the event log's digests or its PCR 9 path list, the PCR files, the recorded verifier
+transcripts or the controller fingerprint relative to those external pins. Other event-log
+paths are labels outside the signed digest. Gate lines are unauthenticated observations, and a bundle
+re-forged under a new key passes against pins taken from that bundle, so the pins must come
+from the maintainers' published `pins.txt`, not from the bundle. [Capture instructions and format](docs/EVIDENCE.md)
+name the exact commands and pins; `host/capture-evidence.sh` produces each bundle on a VM.
+
+Gate logs are recorded local evidence generated from the operator's serial log, not remote
+attestation proof: gate observations are unauthenticated, synthetic test bundles are labeled
+synthetic, and manifest hashes establish integrity only relative to that manifest — they do
+not authenticate a bundle.
+
+## For judges
+
+Each claim below is demonstrated by the demo named in its row. Its offline check is
+`host/verify_evidence.py`. **Bundles pending:** each bundle and its `pins.txt` are published
+with the release tag; until then no bundle exists, and each row gives the command that will
+verify it. The first line of `pins.txt` holds that row's pin arguments, so from a clone at the
+pinned commit this runs the same check:
+
+```bash
+python3 host/verify_evidence.py verify <bundle> --source "$PWD" $(head -n 1 pins.txt)
+```
+
+The second line of `pins.txt` records the SHA-256 of
+`git -c tar.umask=0002 archive --format=tar <commit>`, which anyone can recompute from the
+public repository; the explicit `tar.umask=0002` makes the digest independent of a reader's
+`tar.umask` setting. x86_64 Hypervisor runtime and a physical TPM remain **unverified**.
+
+| Claim | Prove it on the guest | Verify the published bundle with |
+|---|---|---|
+| Signet's TPM resource manager and device TCTI measure selected files into PCRs 8/9/10; a host verifier replays the log, checks the signed quote over a fresh nonce, and rejects a changed PCR 9 so the gate refuses to unseal the key. | `bash host/demo.sh all` | `python3 host/verify_evidence.py verify <baseline-bundle> --profile signet-baseline-pcr8-10-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF" --key-fingerprint "$KEY"` |
+| On the configured UEFI path, firmware measures the release EFI application (kernel and complete IFS) into PCR 4 before QNX starts; the host predicts PCR 4. A flipped kernel byte moves PCR 4 while PCRs 8-10 stay unchanged, the verifier rejects and the gate stays shut; restoring the byte recovers. | `bash host/demo.sh firmware-root` | `python3 host/verify_evidence.py verify <firmware-bundle> --profile signet-firmware-root-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF" --key-fingerprint "$KEY" --efi-authenticode-sha256 "$EFI"` |
+| A QNX Hypervisor guest runs Signet's driver through our `qvm` TPM device, backed by a software TPM outside the QNX host. | `bash host/demo-vtpm.sh` | `python3 host/verify_evidence.py verify <vtpm-bundle> --profile signet-vtpm-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF"` (internal consistency only) |
+
+The offline firmware check needs no QNX: `$EFI` is the Authenticode SHA-256 that firmware
+measures, published instead of the QNX-containing image. The digest is recomputable by anyone who
+has the same QNX SDP release and the published build key: set `umask 022`, export the pinned commit
+with `git archive --mtime=@946684800`, export `SOURCE_DATE_EPOCH=946684800 LC_ALL=C TZ=UTC`, build
+the x86_64 UEFI image without booting it (`make ARCH=x86_64 clean all`, then copy the published
+`build-ssh-ident.pub` unchanged to `$SIGNET_VM/local/build-ssh-ident.pub` and run `build-image.sh`
+with `SIGNET_SSH_IDENT=local/build-ssh-ident.pub`), and run `python3 host/signet-verify efi-digest`
+on the built `output/ifs.bin`. The `.pub` content and its relative name both enter the image, so
+they must be used unchanged; no private key and no boot are needed. This has not yet been
+independently reproduced by a third party; those are the conditions the bundle was captured under,
+and the ones `host/repro-check.sh` uses to test whether a host reproduces the build
+(`repro-check.sh` runs the full demo and so also needs `SIGNET_SSH_KEY` and `SIGNET_SSH_IDENT`).
+[The evidence guide](docs/EVIDENCE.md) gives the exact steps. The
+vTPM bundle shows internal consistency only: the quote verifies under the attestation key the
+guest created in that run, over a nonce generated on the host for that capture and built into
+the guest image, and its PCRs equal the host's prediction from the built image. That the run
+took place rests on the maintainers' recorded run.
+
 ## Honest scope
 
 - The UEFI chain has a virtual root: firmware and the TPM are software controlled by the

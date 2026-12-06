@@ -279,6 +279,54 @@ step_firmware
                         result.stdout,
                     )
 
+    def test_capture_is_opt_in_and_never_overwrites(self):
+        body = """
+guest() { :; }
+fetch() { printf 'live %s\n' "$1" > "$2"; }
+mkdir -p "$VM/output"
+for f in ak.pem reference-orig.pcrs key.fingerprint nonce.hex quote.msg quote.sig quote-eventlog; do
+    printf '%s\n' "$f" > "$WORK/$f"
+done
+printf 'serial\n' > "$VM/output/serial.log"
+capture genuine
+test ! -e "$WORK/captures"
+SIGNET_CAPTURE_DIR=$WORK/captures
+capture genuine
+ls "$WORK/captures/genuine"
+cat "$WORK/captures/genuine/pcrs.bin" "$WORK/captures/genuine/quote.msg"
+if capture genuine; then echo overwrote; fi
+"""
+        result = self.functions(body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.split("captured genuine in ")[1].splitlines()[1:],
+            sorted(
+                "ak.pem reference-orig.pcrs key.fingerprint nonce.hex quote.msg "
+                "quote.sig quote-eventlog serial.log pcrs.bin".split()
+            )
+            + ["live /tmp/signet-pcrs.bin", "quote.msg"],
+        )
+        self.assertNotIn("overwrote", result.stdout)
+
+    def test_extra_genuine_boot_only_when_capturing(self):
+        body = """
+for step in build reference provision quote genuine tamper restore; do
+    eval "step_$step() { printf '%s ' $step; }"
+done
+all; echo
+SIGNET_CAPTURE_DIR=$WORK/captures
+all; echo
+"""
+        result = self.functions(body)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.splitlines(),
+            [
+                "build reference provision quote tamper restore ",
+                "build reference provision quote genuine tamper restore ",
+            ],
+        )
+
     def test_gate_retains_master_output_and_controller_check(self):
         result = self.functions("""
 VM="$WORK"

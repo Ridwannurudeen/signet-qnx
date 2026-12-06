@@ -1076,6 +1076,37 @@ exec /bin/mv "$@"
                 else:
                     self.assertNotIn("tpm2_startup", startup)
 
+    def test_ssh_ident_variable_reaches_mkqnximage(self):
+        sdp = self.root / "sdp"
+        sdp.mkdir()
+        (sdp / "qnxsdp-env.sh").write_text('export QNX_TARGET="$SIGNET_TEST_TARGET"\n')
+        target = self.root / "target"
+        vm = self.root / "vm-ident"
+        ident = self.root / "evidence" / "build-ssh-ident.pub"
+        ident.parent.mkdir(parents=True)
+        ident.write_text("evidence build key\n")
+        # The evidence form: the ident is staged at a fixed relative path under the
+        # VM (mkqnximage runs from $VM), so the recorded path is identical everywhere.
+        staged = vm / "local" / "build-ssh-ident.pub"
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_text(ident.read_text())
+        self.env.update(
+            QNX_SDP=str(sdp),
+            SIGNET_TEST_TARGET=str(target),
+            SIGNET_VM=str(vm),
+            SIGNET_SSH_IDENT="local/build-ssh-ident.pub",
+            SIGNET_ARCH="x86_64",
+            SIGNET_BOOT_MODE="uefi",
+            SIGNET_TPM_BASE="0xc000000",
+        )
+        tools = target / "x86_64" / "usr/bin"
+        tools.mkdir(parents=True, exist_ok=True)
+        (tools / "tpm2_fixture").touch()
+        result = self.run_script("image/build-image.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        options = [call for call in self.calls() if call[0] == "mkqnximage"][-1]
+        self.assertIn("--ssh-ident=local/build-ssh-ident.pub", options)
+
     def test_uefi_partition_filename_matches_architecture(self):
         definitions = (REPO / "image/snippets/definitions.~99.signet").read_text()
         for arch, filename in (("x86_64", "BOOTx64"), ("aarch64le", "BOOTAA64")):

@@ -253,6 +253,44 @@ class QuoteTests(unittest.TestCase):
         args.efi = self.efi
         self.assertEqual(self.run_verify(args), 1)
 
+    def test_pinned_authenticode_digest_replaces_release_file(self):
+        args = self.args()
+        application = verify.pe_authenticode_sha256(self.efi.read_bytes()).hex()
+        digest = subprocess.run([sys.executable, LOADER.path, "efi-digest", str(self.efi)],
+                                capture_output=True, text=True)
+        self.assertEqual((digest.returncode, digest.stdout), (0, application + "\n"))
+        output = self.root / "reference"
+        reference = subprocess.run(
+            [sys.executable, LOADER.path, "reference", "--eventlog", str(self.log),
+             "--pcrs", str(args.expected), "--efi-authenticode", application,
+             "-o", str(output)], capture_output=True, text=True)
+        self.assertEqual(reference.returncode, 0, reference.stderr)
+        self.assertEqual(output.read_bytes(), args.expected.read_bytes())
+        quote = [sys.executable, LOADER.path, "verify", "--ak", str(args.ak),
+                 "--nonce", args.nonce, "--quote", str(args.quote), "--sig", str(args.sig),
+                 "--eventlog", str(self.log), "--expected", str(args.expected)]
+        result = subprocess.run(quote + ["--efi-authenticode", application],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        other = ("0" if application[0] != "0" else "1") + application[1:]
+        result = subprocess.run(quote + ["--efi-authenticode", other],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr.splitlines()[0], "verdict: FAIL, the firmware PCR 4 "
+                         "prediction does not match the quoted PCR digest")
+        for bad in (application.upper(), application[:-2], application + "00", "g" * 64):
+            with self.subTest(bad=bad):
+                result = subprocess.run(quote + ["--efi-authenticode", bad],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+        result = subprocess.run(quote + ["--efi", str(self.efi),
+                                         "--efi-authenticode", application],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        args.efi = None
+        args.efi_authenticode = bytes.fromhex(application)
+        self.assertEqual(self.run_verify(args), 0)
+
     def test_signature_and_attestation_boundaries(self):
         args = self.args()
         msg = args.quote.read_bytes()

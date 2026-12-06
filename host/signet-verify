@@ -11,7 +11,9 @@ Two jobs, both outside the guest so a tampered system cannot influence them:
              the verdict is FAIL.
 
 With --efi, PCR 4 is independently predicted for the fixed successful firmware boot
-profile. Signet's event log supplies PCRs 8-15; firmware owns PCR 4.
+profile. Signet's event log supplies PCRs 8-15; firmware owns PCR 4. --efi-authenticode
+supplies the release application's pinned Authenticode SHA-256 instead of the image;
+efi-digest prints that value for an image.
 
 Exit status: 0 PASS, 1 FAIL, 2 usage or malformed input.
 """
@@ -99,13 +101,15 @@ def pe_authenticode_sha256(data):
     return h.digest()
 
 
-def predict_firmware_pcr4(path):
+def predict_firmware_pcr4(path, application=None):
     """Predict one successful boot-option application, with no fallback attempts.
 
     The profile extends the calling action, the zero separator and the PE hash,
     in that order. A different firmware sequence fails the signed PCR check.
+    A pinned application digest replaces hashing the image at path.
     """
-    application = pe_authenticode_sha256(read_file(path))
+    if application is None:
+        application = pe_authenticode_sha256(read_file(path))
     value = bytes(DIGEST_LEN)
     for digest in (hashlib.sha256(b"Calling EFI Application from Boot Option").digest(),
                    hashlib.sha256(bytes(4)).digest(), application):
@@ -267,11 +271,17 @@ def load_expected(path, selection=None, firmware=False):
             for i, p in enumerate(selection)}
 
 
-def measured_values(entries, efi):
+def measured_values(entries, efi, application=None):
     pcrs = replay(entries)
-    if efi:
-        pcrs[4] = predict_firmware_pcr4(efi)
+    if efi or application:
+        pcrs[4] = predict_firmware_pcr4(efi, application)
     return pcrs
+
+
+def parse_authenticode(value):
+    if len(value) != 2 * DIGEST_LEN or any(c not in "0123456789abcdef" for c in value):
+        raise argparse.ArgumentTypeError("--efi-authenticode must be 64 lowercase hex digits")
+    return bytes.fromhex(value)
 
 
 def parse_pcr_selection(value):
@@ -290,19 +300,26 @@ def print_pcrs(values, prefix=""):
         print(f"{prefix}PCR {p:2d} {values[p].hex()}")
 
 
+def cmd_efi_digest(args):
+    print(pe_authenticode_sha256(read_file(args.efi)).hex())
+    return 0
+
+
 def cmd_reference(args):
-    if args.efi and not args.pcrs:
+    application = getattr(args, "efi_authenticode", None)
+    firmware = bool(args.efi or application)
+    if firmware and not args.pcrs:
         raise Malformed("--efi reference requires --pcrs including PCR 4")
     entries = read_eventlog(args.eventlog)
-    pcrs = measured_values(entries, args.efi)
+    pcrs = measured_values(entries, args.efi, application)
     selection = getattr(args, "pcrs_selection", None)
-    default_selection = ([4] if args.efi else []) + list(
-        range(PCR_FIRST, PCR_FIRST + len(pcrs) - bool(args.efi)))
+    default_selection = ([4] if firmware else []) + list(
+        range(PCR_FIRST, PCR_FIRST + len(pcrs) - firmware))
     if selection is None and sorted(pcrs) != default_selection:
         raise Malformed("a noncontiguous event log requires --pcrs-selection")
     if selection is not None and list(selection) != sorted(pcrs):
         raise Malformed("--pcrs-selection must match the event log and --efi")
-    reported = load_expected(args.pcrs, selection, bool(args.efi)) if args.pcrs else pcrs
+    reported = load_expected(args.pcrs, selection, firmware) if args.pcrs else pcrs
     bad = [p for p in sorted(set(pcrs) | set(reported)) if pcrs.get(p) != reported.get(p)]
     print_pcrs(pcrs, "replay ")
     if bad:
@@ -338,17 +355,19 @@ def cmd_verify(args):
         print("verdict: FAIL, signature does not verify", file=sys.stderr)
         return 1
     quoted_nonce, selections, signed_digest = parse_attest(msg)
+    application = getattr(args, "efi_authenticode", None)
+    firmware = bool(args.efi or application)
     if getattr(args, "require_signet_pcrs", False) and selections != [(TPM_ALG_SHA256, [8, 9, 10])]:
         print("verdict: FAIL, the quote must select exactly SHA-256 PCRs 8,9,10", file=sys.stderr)
         return 1
     if quoted_nonce != nonce:
         print("verdict: FAIL, the quote answers a different nonce", file=sys.stderr)
         return 1
-    if not args.efi and any(4 in pcrs for _, pcrs in selections):
-        raise Malformed("firmware reference requires --efi release.efi")
-    expected = load_expected(args.expected, getattr(args, "pcrs_selection", None), bool(args.efi))
+    if not firmware and any(4 in pcrs for _, pcrs in selections):
+        raise Malformed("firmware reference requires --efi release.efi or --efi-authenticode")
+    expected = load_expected(args.expected, getattr(args, "pcrs_selection", None), firmware)
     entries = read_eventlog(args.eventlog)
-    pcrs = measured_values(entries, args.efi)
+    pcrs = measured_values(entries, args.efi, application)
     try:
         if selections != [(TPM_ALG_SHA256, sorted(expected))]:
             raise Malformed("quote must select exactly SHA-256 PCRs " +
@@ -361,9 +380,9 @@ def cmd_verify(args):
         print(f"verdict: FAIL, {e}", file=sys.stderr)
         return 1
     if digest != signed_digest:
-        if args.efi and all(pcrs.get(p) == expected[p] for p in expected if p != 4):
+        if firmware and all(pcrs.get(p) == expected[p] for p in expected if p != 4):
             cause = "the firmware PCR 4 prediction does not match the quoted PCR digest"
-        elif args.efi:
+        elif firmware:
             cause = "the firmware PCR 4 prediction and event log do not match the quoted PCR digest"
         else:
             cause = "the event log does not replay to the quoted PCR digest"
@@ -391,7 +410,10 @@ def main():
     r = sub.add_parser("reference", help="build the reference PCR file from one boot")
     r.add_argument("--eventlog", required=True)
     r.add_argument("--pcrs", help="raw sha256 digests as tpm2_pcrread -o writes them")
-    r.add_argument("--efi", help="release EFI application for fixed firmware PCR 4 prediction")
+    f = r.add_mutually_exclusive_group()
+    f.add_argument("--efi", help="release EFI application for fixed firmware PCR 4 prediction")
+    f.add_argument("--efi-authenticode", type=parse_authenticode,
+                   help="pinned Authenticode SHA-256 of that application, instead of --efi")
     r.add_argument("--pcrs-selection", type=parse_pcr_selection,
                    help="PCR numbers in raw digest order; required for noncontiguous PCRs")
     r.add_argument("-o", "--output", required=True)
@@ -408,10 +430,17 @@ def main():
     v.add_argument("--sig", required=True)
     v.add_argument("--eventlog", required=True)
     v.add_argument("--expected", required=True, help="reference PCR file")
-    v.add_argument("--efi", help="release EFI application required by firmware references")
+    f = v.add_mutually_exclusive_group()
+    f.add_argument("--efi", help="release EFI application required by firmware references")
+    f.add_argument("--efi-authenticode", type=parse_authenticode,
+                   help="pinned Authenticode SHA-256 of that application, instead of --efi")
     v.add_argument("--pcrs-selection", type=parse_pcr_selection,
                    help="PCR numbers in raw digest order; defaults to PCR 8 onward, plus 4 with --efi")
     v.set_defaults(func=cmd_verify)
+
+    d = sub.add_parser("efi-digest", help="print an EFI application's Authenticode SHA-256")
+    d.add_argument("efi")
+    d.set_defaults(func=cmd_efi_digest)
 
     args = ap.parse_args()
     try:

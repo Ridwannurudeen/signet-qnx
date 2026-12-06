@@ -170,10 +170,15 @@ def stop(vm, port):
         for process in processes:
             if process.kind == "qemu" and not process.exited():
                 try:
+                    ssh_cmd = ["ssh"]
+                    key = os.environ.get("SIGNET_SSH_KEY")
+                    if key:
+                        ssh_cmd += ["-i", key, "-o", "IdentitiesOnly=yes"]
+                    ssh_cmd += ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+                                "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
+                                "-o", "ConnectTimeout=5", "-p", port, "root@127.0.0.1", "sync"]
                     subprocess.run(
-                        ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-                         "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=5", "-p", port,
-                         "root@127.0.0.1", "sync"],
+                        ssh_cmd,
                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                         timeout=5, check=False,
                     )

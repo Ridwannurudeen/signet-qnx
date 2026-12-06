@@ -51,7 +51,7 @@ built by `host/build-swtpm.sh`. Set `SIGNET_ARM_TOOLS` to the root containing
 software TPM executable if they are outside the script's defaults.
 
 ```bash
-export SIGNET_VM=$HOME/vm-lane-e SIGNET_PORT=2235
+export SIGNET_VM=$HOME/vm-signet-vtpm SIGNET_PORT=2226
 export SIGNET_WORK=$SIGNET_VM/quote-trial
 bash image/build-vtpm-images.sh
 flock "$HOME/qnx-vm.lock" bash host/demo-vtpm.sh --run-only

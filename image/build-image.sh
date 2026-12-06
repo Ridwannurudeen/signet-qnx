@@ -98,7 +98,7 @@ if ! df -Pk -- . | awk 'NR > 1 && $4 < 1048576 { low = 1 } END { exit low }'; th
     exit 1
 fi
 PATH="$TOOLS:$PATH" SIGNET_REPO="$REPO" SIGNET_ARCH="$ARCH" SIGNET_BOOT_MODE="$BOOT_MODE" \
-    mkqnximage --clean --noprompt --type=qemu --arch="$ARCH" --boot-mode="$SDK_BOOT_MODE" --hostname=signet --ssh-ident="$HOME/.ssh/id_ed25519.pub" \
+    mkqnximage --clean --noprompt --type=qemu --arch="$ARCH" --boot-mode="$SDK_BOOT_MODE" --hostname=signet --ssh-ident="${SIGNET_SSH_IDENT:-$HOME/.ssh/id_ed25519.pub}" \
         --sshd-pregen=no --macaddr=02:00:00:53:47:01 --cpu=2 --ram=1G --sys-size=80 --data-size=100
 if [ "$ARCH" = aarch64le ] && [ "$BOOT_MODE" = uefi ]; then
     bash "$REPO/image/build-arm-uefi.sh"

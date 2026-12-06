@@ -26,7 +26,7 @@ for directory in "$SIGNET_VM" "$SIGNET_VM/guest-image"; do
     df -Pk . | awk 'NR > 1 && $4 < 1048576 { low = 1 } END { exit low }'
     if [ "$directory" = "$SIGNET_VM" ]; then
         mkqnximage --force --clean --noprompt --type=qemu --arch=aarch64le --qvm=yes \
-            --hostname=signet-hyp --ssh-ident="$HOME/.ssh/id_ed25519.pub" \
+            --hostname=signet-hyp --ssh-ident="${SIGNET_SSH_IDENT:-$HOME/.ssh/id_ed25519.pub}" \
             --cpu=2 --ram=2G --sys-size=100 --data-size=100
     else
         mkqnximage --force --clean --noprompt --type=qvm --arch=aarch64le \

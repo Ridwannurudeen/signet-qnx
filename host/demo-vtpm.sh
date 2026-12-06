@@ -98,8 +98,10 @@ for _ in $(seq 1 60); do
     sleep 2
 done
 grep -q 'Startup complete' output/serial.log
-SSH=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -p "$SIGNET_PORT")
-SCP=(-O -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -P "$SIGNET_PORT")
+KEY_OPT=()
+if [ -n "${SIGNET_SSH_KEY:-}" ]; then KEY_OPT=(-i "$SIGNET_SSH_KEY"); fi
+SSH=("${KEY_OPT[@]}" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -p "$SIGNET_PORT")
+SCP=(-O "${KEY_OPT[@]}" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -P "$SIGNET_PORT")
 ready=no
 for _ in $(seq 1 12); do
     if timeout 15 ssh "${SSH[@]}" root@127.0.0.1 true > "$SIGNET_WORK/ssh-ready.log" 2>&1; then

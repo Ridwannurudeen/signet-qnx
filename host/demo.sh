@@ -11,6 +11,8 @@
 #   firmware-root run the UEFI demo, then flip and restore a kernel byte
 #
 # Every verdict is computed by host/signet-verify, outside the guest.
+# With SIGNET_CAPTURE_DIR set, all and firmware-root also boot the provisioned release
+# once more and copy each phase's evidence into its own directory there.
 # Run it inside WSL, from anywhere:  bash host/demo.sh all
 set -euo pipefail
 
@@ -31,7 +33,9 @@ if [ "$BOOT_MODE" = uefi ]; then
     PCRS=sha256:4,8,9,10
     EFI=(--efi "$WORK/release.efi")
 fi
-SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p $PORT root@127.0.0.1"
+SSH_KEY_OPT=()
+if [ -n "${SIGNET_SSH_KEY:-}" ]; then SSH_KEY_OPT=(-i "$SIGNET_SSH_KEY"); fi
+SSH="ssh ${SSH_KEY_OPT[@]} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p $PORT root@127.0.0.1"
 VERIFY=$REPO/host/signet-verify
 
 guest() {
@@ -120,6 +124,20 @@ boot() {
     return 1
 }
 
+# Copies this boot's evidence into $SIGNET_CAPTURE_DIR/$1, which must not exist yet:
+# the accepted reference and AK, the last quote, a fresh PCR read and the serial log.
+capture() {
+    if [ -z "${SIGNET_CAPTURE_DIR:-}" ]; then return 0; fi
+    local out="$SIGNET_CAPTURE_DIR/$1"
+    mkdir -p "$SIGNET_CAPTURE_DIR"
+    mkdir "$out" || return
+    guest "TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_pcrread -o /tmp/signet-pcrs.bin $PCRS" >/dev/null
+    fetch /tmp/signet-pcrs.bin "$out/pcrs.bin"
+    cp "$WORK/ak.pem" "$WORK/reference-orig.pcrs" "$WORK/key.fingerprint" "$WORK/nonce.hex" \
+        "$WORK/quote.msg" "$WORK/quote.sig" "$WORK/quote-eventlog" "$VM/output/serial.log" "$out/"
+    echo "captured $1 in $out"
+}
+
 step_build() {
     say "build"
     . "${QNX_SDP:-$HOME/qnx800}/qnxsdp-env.sh" >/dev/null
@@ -158,6 +176,16 @@ step_quote() {
     quote "$WORK/reference.pcrs"
 }
 
+# The provisioning boot has no sealed key at startup, so evidence of the genuine
+# system comes from the next boot, where the gate unseals.
+step_genuine() {
+    say "genuine: boot the provisioned release, then quote against the reference"
+    boot
+    gate_open
+    quote "$WORK/reference-orig.pcrs"
+    capture genuine
+}
+
 # One byte appended to a measured binary: the file still runs, the measurement does not lie.
 step_tamper() {
     say "tamper: one byte into /system/bin/signet-controller, then reboot"
@@ -184,6 +212,7 @@ step_tamper() {
 
     say "the sealed key stays shut, so the controller does not start"
     gate_closed
+    capture tampered
 }
 
 step_restore() {
@@ -195,6 +224,7 @@ step_restore() {
     boot
     gate_open
     quote "$WORK/reference-orig.pcrs"
+    capture restored
 }
 
 step_firmware() {
@@ -215,6 +245,7 @@ step_firmware() {
     echo "only PCR 4 moved; PCRs 8-10 match the release"
     reject_quote 'the firmware PCR 4 prediction does not match the quoted PCR digest'
     gate_closed
+    capture firmware-tampered
     say "firmware restore: restore the exact release bytes without rebuilding"
     bash "$REPO/host/stop-vm.sh" >/dev/null
     python3 "$REPO/host/firmware-image.py" restore --vm "$VM" --release "$WORK/release.efi"
@@ -223,6 +254,7 @@ step_firmware() {
     cmp "$WORK/firmware-restored.pcrs" "$WORK/reference-orig.pcrs"
     gate_open
     quote "$WORK/reference-orig.pcrs"
+    capture firmware-restored
 }
 
 all() {
@@ -230,6 +262,7 @@ all() {
     step_reference
     step_provision
     step_quote
+    if [ -n "${SIGNET_CAPTURE_DIR:-}" ]; then step_genuine; fi
     step_tamper
     step_restore
 }
