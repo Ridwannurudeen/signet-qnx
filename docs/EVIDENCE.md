@@ -469,3 +469,47 @@ image so the verifier's PCR 4 prediction is genuinely exercised.
 Run WSL tests from an owned Linux-native checkout with populated local Git
 objects, never a copied Windows worktree `.git` pointer. These host checks do not
 replace a capture from a clean export on a clean VM.
+
+## Report JSON for the evidence inspector
+
+`host/inspect.html` is a standalone page. It loads a `signet-report-v1` JSON file only
+through its file picker or by drag and drop, reads it with `FileReader` and `JSON.parse`,
+and runs no code from the file. It works from `file://` and shows only the sections that
+the loaded JSON contains. The producer, `signet-verify --json`, is being built separately
+and is not part of this branch, so no tool here writes this file yet.
+
+```json
+{
+  "schema": "signet-report-v1",
+  "commit": "<source commit>",
+  "evidence_level": "<free text>",
+  "profiles": [
+    {
+      "profile": "<profile name>",
+      "verdict": "PASS | FAIL",
+      "evidence_class": "<free text>",
+      "phases": [
+        {
+          "name": "<phase name>",
+          "role": "<free text>",
+          "verdict": "PASS | FAIL",
+          "pcrs": [8, 9, 10],
+          "gate": "OPEN | CLOSED",
+          "file_diffs": [
+            {"status": "CHANGED | MISSING | UNEXPECTED", "pcr": 8, "path": "/bin/x",
+             "expected": "<hex>", "got": "<hex>"}
+          ]
+        }
+      ],
+      "state_checks": [
+        {"name": "<check>", "verdict": "PASS | FAIL", "detail": "<free text>"}
+      ]
+    }
+  ]
+}
+```
+
+Every field except `schema` is optional. `phases` fills the verdict table and, for phases
+whose `pcrs` include 4, the PCR 4 table. `state_checks` fills the state-check table.
+`file_diffs` come from the guest's own event log and are not attested. A section with no
+data is not drawn.

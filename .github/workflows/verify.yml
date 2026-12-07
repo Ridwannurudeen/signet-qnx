@@ -1,0 +1,89 @@
+name: verify
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository with its history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config openssl libssl-dev libtss2-dev \
+            autoconf automake libtool \
+            python3-pytest python3-cryptography tpm2-tools
+
+      - name: Restore the pinned libtpms build
+        id: libtpms-cache
+        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: ~/libtpms-prefix
+          key: libtpms-v0.10.2-03ff2481e133540be3b3ffe3daa1483d2a73d967-${{ runner.os }}-${{ hashFiles('.github/scripts/build-libtpms.sh') }}
+
+      - name: Build the pinned libtpms (0.10.2, as vtpmd/build-qnx.sh pins it)
+        if: steps.libtpms-cache.outputs.cache-hit != 'true'
+        run: bash .github/scripts/build-libtpms.sh "$HOME/libtpms-prefix"
+
+      - name: Python unit tests
+        run: |
+          python3 -m pytest -q tests/
+          python3 -m pytest -q markdown/signet-tpm-measured-boot/test_host_preparation.py
+
+      - name: Native C host tests
+        run: |
+          make -C vdev/vdev-tpm-tis test
+          export PKG_CONFIG_PATH="$HOME/libtpms-prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          export LD_LIBRARY_PATH="$HOME/libtpms-prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          test "$(pkg-config --modversion libtpms)" = 0.10.2
+          make -C vtpmd test
+
+      - name: Stack-permissions check
+        # tests/stack-permissions.c queries QNX procfs (DCMD_PROC_PTINFO) and only builds
+        # against the QNX SDP, so on this runner it is skipped with a visible notice.
+        run: |
+          if echo '#include <devctl.h>' | gcc -E -x c - >/dev/null 2>&1; then
+            gcc -Wall -Wextra -Werror -o /tmp/stack-permissions tests/stack-permissions.c
+            /tmp/stack-permissions
+          else
+            echo "::notice::tests/stack-permissions.c needs the QNX SDP headers; not built on this runner"
+          fi
+
+      - name: Verify committed evidence bundles and cross-check quotes with tpm2_checkquote
+        run: |
+          shopt -s nullglob
+          bundles=(evidence/*/bundle)
+          if [ ! -d evidence ] || [ ${#bundles[@]} -eq 0 ]; then
+            echo "::notice::no evidence bundles are committed under evidence/; this step does nothing"
+            exit 0
+          fi
+          status=0
+          for bundle in "${bundles[@]}"; do
+            dir=$(dirname "$bundle")
+            echo "== $dir: host/verify_evidence.py"
+            read -r -a pins < "$dir/pins.txt"
+            python3 host/verify_evidence.py verify "$bundle" --source "$PWD" \
+              "${pins[@]}" || status=1
+            for phase in "$bundle"/*/; do
+              [ -f "$phase/quote.msg" ] || continue
+              nonce=$(tr -d '[:space:]' < "$phase/nonce.hex")
+              echo "== $phase: tpm2_checkquote"
+              tpm2_checkquote -u "$phase/ak.pem" -m "$phase/quote.msg" \
+                -s "$phase/quote.sig" -q "$nonce" || status=1
+            done
+          done
+          exit $status

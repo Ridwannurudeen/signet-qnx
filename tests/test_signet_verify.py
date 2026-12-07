@@ -516,5 +516,240 @@ class QuoteTests(unittest.TestCase):
         self.assertEqual(output.read_bytes(), guest.read_bytes())
 
 
+FILES = (("/bin/a", 8), ("/bin/b", 8), ("/etc/c", 9), ("/etc/d", 10))
+
+
+def file_digest(path):
+    return hashlib.sha256(path.encode()).digest()
+
+
+def write_log(path, files, v2=True, digests=None):
+    digests = digests or {}
+    lines = ["# signet-eventlog-v2\n"] if v2 else []
+    lines += [f"{pcr} {digests.get(name, file_digest(name)).hex()} {name}\n"
+              for name, pcr in files]
+    Path(path).write_text("".join(lines))
+
+
+class EventLogVersionTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+
+    def log(self, name, files=FILES, **kw):
+        path = self.root / name
+        write_log(path, files, **kw)
+        return path
+
+    def test_v1_log_replays_the_raw_digest(self):
+        entries = verify.read_eventlog(self.log("v1", v2=False))
+        self.assertEqual(entries.version, 1)
+        expected = hashlib.sha256(
+            hashlib.sha256(bytes(32) + file_digest("/bin/a")).digest() +
+            file_digest("/bin/b")).digest()
+        self.assertEqual(verify.replay(entries)[8], expected)
+
+    def test_v2_log_replays_path_bound_digest(self):
+        entries = verify.read_eventlog(self.log("v2"))
+        self.assertEqual(entries.version, 2)
+
+        def bound(name):
+            return hashlib.sha256(b"signet-file-v1\x00" + name.encode("utf-8") + b"\x00" +
+                                  file_digest(name)).digest()
+        expected = hashlib.sha256(
+            hashlib.sha256(bytes(32) + bound("/bin/a")).digest() + bound("/bin/b")).digest()
+        self.assertEqual(verify.replay(entries)[8], expected)
+        self.assertNotEqual(expected, verify.replay(verify.read_eventlog(self.log("v1", v2=False)))[8])
+
+    def test_v2_binds_non_ascii_paths_as_utf8(self):
+        entry = verify.event_digest(2, bytes(32), "/b\u00e9")
+        self.assertEqual(entry, hashlib.sha256(
+            b"signet-file-v1\x00/b\xc3\xa9\x00" + bytes(32)).digest())
+
+    def test_header_after_a_measurement_is_malformed(self):
+        path = self.root / "late"
+        path.write_text(f"8 {file_digest('/a').hex()} /a\n# signet-eventlog-v2\n")
+        with self.assertRaises(verify.Malformed):
+            verify.read_eventlog(path)
+
+    def test_other_comments_do_not_select_v2(self):
+        path = self.root / "comment"
+        path.write_text(f"# signet-eventlog-v3\n8 {file_digest('/a').hex()} /a\n")
+        self.assertEqual(verify.read_eventlog(path).version, 1)
+
+    def test_reference_save_eventlog_copies_the_log(self):
+        log = self.log("log")
+        values = verify.replay(verify.read_eventlog(log))
+        guest = self.root / "guest"
+        guest.write_bytes(b"".join(values[p] for p in sorted(values)))
+        saved = self.root / "saved"
+        args = argparse.Namespace(eventlog=log, pcrs=guest, output=self.root / "ref",
+                                  efi=None, save_eventlog=saved, log_format=2)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(verify.cmd_reference(args), 0)
+        self.assertEqual(saved.read_bytes(), log.read_bytes())
+
+
+class FileDiffTests:
+    """Diff tests, run once for v1 logs and once for v2 logs (see the subclasses)."""
+    V2 = True
+
+    @classmethod
+    def setUpClass(cls):
+        cls.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    args = QuoteTests.args
+    run_verify = QuoteTests.run_verify
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.efi = self.root / "release.efi"
+        self.efi.write_bytes(release())
+        self.reference_log = self.root / "reference-eventlog"
+        write_log(self.reference_log, FILES, v2=self.V2)
+        self.log = self.root / "eventlog"
+        self.values = verify.replay(verify.read_eventlog(self.reference_log))
+        self.ak = self.root / "ak.pem"
+        self.ak.write_bytes(self.key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+
+    def verdict(self, files, digests=None, v2=None, reference=True, signed_log=False,
+                log_format=None):
+        """Verify a log against the reference. By default the quote covers the reference
+        (the quoted digest and the log disagree); with signed_log the quote covers the log
+        and only the release reference disagrees."""
+        v2 = self.V2 if v2 is None else v2
+        write_log(self.log, files, v2=v2, digests=digests)
+        reference_values = self.values
+        if signed_log:
+            self.values = verify.replay(verify.read_eventlog(self.log))
+        args = self.args(False)
+        args.log_format = (2 if self.V2 else 1) if log_format is None else log_format
+        if signed_log:
+            args.expected.write_bytes(b"".join(reference_values[p] for p in sorted(reference_values)))
+        if reference:
+            args.reference_eventlog = self.reference_log
+        error = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(error):
+            code = verify.cmd_verify(args)
+        return code, error.getvalue()
+    def test_unchanged_log_passes_without_diagnostics(self):
+        code, err = self.verdict(FILES)
+        self.assertEqual((code, err), (0, ""))
+
+    def test_changed_file(self):
+        changed = file_digest("/bin/b")[::-1]
+        code, err = self.verdict(FILES, {"/bin/b": changed})
+        self.assertEqual(code, 1)
+        self.assertIn("  CHANGED PCR 8 /bin/b (expected %s..., got %s...)" %
+                      (file_digest("/bin/b").hex()[:16], changed.hex()[:16]), err)
+        self.assertNotIn("PCR 9", err.split("differs")[-1])
+
+    def test_missing_file(self):
+        code, err = self.verdict(tuple(f for f in FILES if f[0] != "/etc/c"))
+        self.assertEqual(code, 1)
+        self.assertIn("\n  MISSING PCR 9 /etc/c\n", err)
+
+    def test_unexpected_file(self):
+        code, err = self.verdict(FILES + (("/etc/new", 10),))
+        self.assertEqual(code, 1)
+        self.assertIn("\n  UNEXPECTED PCR 10 /etc/new\n", err)
+
+    def test_same_slot_rename_fails_and_is_named(self):
+        renamed = (("/bin/a", 8), ("/bin/renamed", 8), ("/etc/c", 9), ("/etc/d", 10))
+        code, err = self.verdict(renamed, {"/bin/renamed": file_digest("/bin/b")})
+        if not self.V2:
+            # v1 does not bind paths, so a rename inside one PCR replays to the same value.
+            self.assertEqual((code, err), (0, ""))
+            return
+        self.assertEqual(code, 1)
+        self.assertIn("MISSING PCR 8 /bin/b", err)
+        self.assertIn("UNEXPECTED PCR 8 /bin/renamed", err)
+
+    def test_v1_same_slot_rename_is_not_caught_but_v2_is(self):
+        renamed = (("/bin/a", 8), ("/bin/renamed", 8), ("/etc/c", 9), ("/etc/d", 10))
+        digests = {"/bin/renamed": file_digest("/bin/b")}
+        write_log(self.root / "v1a", FILES, v2=False)
+        write_log(self.root / "v1b", renamed, v2=False, digests=digests)
+        self.assertEqual(verify.replay(verify.read_eventlog(self.root / "v1a")),
+                         verify.replay(verify.read_eventlog(self.root / "v1b")))
+        write_log(self.root / "v2a", FILES)
+        write_log(self.root / "v2b", renamed, digests=digests)
+        self.assertNotEqual(verify.replay(verify.read_eventlog(self.root / "v2a")),
+                            verify.replay(verify.read_eventlog(self.root / "v2b")))
+
+    def test_signed_log_that_differs_from_the_reference_is_diffed(self):
+        code, err = self.verdict(FILES + (("/etc/new", 10),), signed_log=True)
+        self.assertEqual(code, 1)
+        self.assertIn("differs from the release reference", err)
+        self.assertIn("\n  UNEXPECTED PCR 10 /etc/new\n", err)
+        self.assertNotIn("unverified", err)
+
+    def test_diff_is_labelled_unverified_when_the_log_does_not_match_the_quote(self):
+        code, err = self.verdict(FILES + (("/etc/new", 10),))
+        self.assertEqual(code, 1)
+        self.assertIn("file diff (unverified: the log does not match the quote):\n", err)
+        self.assertLess(err.index("unverified"), err.index("UNEXPECTED PCR 10 /etc/new"))
+
+    def test_pinned_version_rejects_a_log_of_the_other_version(self):
+        with self.assertRaises(verify.Malformed) as caught:
+            self.verdict(FILES, v2=not self.V2)
+        self.assertIn("pinned to v%d" % (2 if self.V2 else 1), str(caught.exception))
+
+    def test_no_diagnostics_without_reference_eventlog(self):
+        code, err = self.verdict(FILES + (("/etc/new", 10),), reference=False)
+        self.assertEqual(code, 1)
+        self.assertNotIn("UNEXPECTED", err)
+
+    def test_diff_eventlogs_reports_each_kind_once(self):
+        reference = verify.read_eventlog(self.reference_log)
+        write_log(self.log, (("/bin/a", 8), ("/etc/c", 9), ("/etc/x", 9), ("/etc/d", 10)),
+                  v2=self.V2, digests={"/etc/c": bytes(32)})
+        lines = verify.diff_eventlogs(reference, verify.read_eventlog(self.log), [8, 9, 10])
+        self.assertEqual(lines, [
+            "  MISSING PCR 8 /bin/b",
+            "  CHANGED PCR 9 /etc/c (expected %s..., got %s...)" %
+            (file_digest("/etc/c").hex()[:16], bytes(8).hex()),
+            "  UNEXPECTED PCR 9 /etc/x"])
+
+class FileDiffV2Tests(FileDiffTests, unittest.TestCase):
+    V2 = True
+
+
+class FileDiffV1Tests(FileDiffTests, unittest.TestCase):
+    V2 = False
+
+
+class LogFormatPinTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+
+    def test_v2_log_downgraded_to_v1_is_rejected_when_v2_is_pinned(self):
+        # The same files with the header removed replay to a different, path-blind value.
+        write_log(self.root / "v2", FILES)
+        write_log(self.root / "v1", FILES, v2=False)
+        self.assertEqual(verify.read_eventlog(self.root / "v2", 2).version, 2)
+        with self.assertRaises(verify.Malformed):
+            verify.read_eventlog(self.root / "v1", 2)
+
+    def test_v2_log_is_rejected_when_v1_is_pinned_or_by_default(self):
+        write_log(self.root / "v2", FILES)
+        with self.assertRaises(verify.Malformed):
+            verify.read_eventlog(self.root / "v2", 1)
+        self.assertEqual(verify.read_eventlog(self.root / "v2").version, 2)
+
+    def test_reference_command_pins_the_version_too(self):
+        write_log(self.root / "v2", FILES)
+        args = argparse.Namespace(eventlog=self.root / "v2", pcrs=None, output=self.root / "ref",
+                                  efi=None, save_eventlog=None)
+        with self.assertRaises(verify.Malformed):
+            verify.cmd_reference(args)
+
+
 if __name__ == "__main__":
     unittest.main()

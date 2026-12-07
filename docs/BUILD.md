@@ -301,7 +301,11 @@ src/measure/       signet-measure
 src/broker/        signet-tpm, the bounded tool runner
 src/controller/    signet-controller, the application the gate protects
 src/tpmprobe/      driver test without the TSS
+vdev/vdev-tpm-tis/  the Hypervisor `vdev` that presents a TPM 2.0 TIS page to a guest (see VTPM.md)
+vtpmd/             the in-host TPM daemon (libtpms) with sealed state, and its build script
 image/             mkqnximage build script, boot snippet, manifest, guest tools
-host/              QEMU control, swtpm build, demo, verifier
-docs/              build notes, measurement design, codelab
+host/              QEMU control, swtpm build, demo, verifier, evidence tools
+docs/              build notes, measurement design, evidence guide, codelab
+tests/             host test suite and a native stack-permissions check
+markdown/          the measured-boot codelab and its host test
 ```

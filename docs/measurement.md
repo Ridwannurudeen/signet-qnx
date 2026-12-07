@@ -64,10 +64,7 @@ image; generate and provision the reference from the exact release being verifie
 transient objects; measurement and quoting allocate neither. An uncatchable kill
 between allocation and recording a handle can require manual recovery.
 Boot measures the image, runs the gate, then starts `tabrm` for third-party
-clients on `/dev/tpmrm0`; the gate does not require the broker. Runtime measurement
-integration uses a separate single-open `/dev/tpm-live` driver node for its PCR 12
-extends, leaving the boot and quote workflows on `/dev/tpm0`. That node belongs to
-the runtime measurement integration and is not provided by this image.
+clients on `/dev/tpmrm0`; the gate does not require the broker.
 
 The gate reserves `/dev/shmem/signet-key` for the controller handoff; run one
 key-release workflow at a time, through controller exit. Provisioning serializes
@@ -85,6 +82,29 @@ for each log line (p, d, path) in order:
     pcr[p] = SHA256(pcr[p] || d)
 ```
 
+### Event log versions and per-file diagnostics
+
+A log whose first line is `# signet-eventlog-v2` is replayed path-bound: each entry
+`(p, d, path)` extends `SHA256("signet-file-v1" || 0x00 || path (UTF-8) || 0x00 || d)`
+instead of `d`. Moving a file's content to another path in the same PCR therefore changes
+the PCR, which a raw-digest replay cannot see. A log without that header is the v1 format
+and replays exactly as above. The header must precede every measurement.
+
+v2 is a verifier-side format with no producer yet: the guest image writes v1 logs only. The
+verifier pins the format (`--log-format`, default 1 and 2 on request) and rejects a log whose
+version differs, so a log cannot pick its own replay. v2 binds paths only when the verifier
+is pinned to 2; a v1 pin ignores paths. Evidence bundles (`host/verify_evidence.py`) accept
+v1 logs only.
+
+`reference --save-eventlog FILE` keeps a copy of the log that produced the reference.
+Given that copy as `verify --reference-eventlog FILE`, a FAIL names the files behind each
+differing PCR in 8-15 on stderr (values here are illustrative):
+
+```
+  CHANGED PCR 9 /system/etc/signet/pcrs (expected 3f2a9c01d4e7b685..., got 91c0aa17e2b4d3f8...)
+  MISSING PCR 8 /system/bin/signet-quote
+  UNEXPECTED PCR 10 /tmp/extra
+```
 With `--pcrs`, `host/signet-verify reference` refuses to write a reference file unless the
 replay equals the PCR values the guest reports (`tpm2_pcrread -o`), so a broken replay
 implementation cannot become the baseline. `host/signet-verify verify` does it again from a

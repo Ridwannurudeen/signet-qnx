@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signet evidence inspector</title>
+<style>
+  :root { color-scheme: light dark; --pass: #137333; --fail: #b3261e; --na: #6b6b6b; --line: #8884; }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 62rem; padding: 1.2rem; }
+  h1 { font-size: 1.3rem; margin: 0 0 .2rem; }
+  h2 { font-size: 1.05rem; margin: 1.6rem 0 .4rem; }
+  h3 { font-size: .95rem; margin: 1rem 0 .3rem; }
+  table { border-collapse: collapse; width: 100%; margin: .3rem 0 .8rem; }
+  th, td { border: 1px solid var(--line); padding: .3rem .5rem; text-align: left; vertical-align: top; }
+  th { font-weight: 600; background: #8881; }
+  code, pre { font: 13px ui-monospace, Consolas, monospace; }
+  .v { font-weight: 700; }
+  .PASS, .OPEN { color: var(--pass); }
+  .FAIL, .CLOSED { color: var(--fail); }
+  .NA { color: var(--na); }
+  .meta, .hint { color: var(--na); }
+  #drop { border: 2px dashed var(--line); border-radius: 8px; padding: 1rem; margin: 1rem 0; text-align: center; }
+  #drop.over { border-color: var(--pass); }
+  .diff { margin: 0; padding-left: 1.1rem; }
+  .err { color: var(--fail); white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Signet evidence inspector</h1>
+<p class="meta" id="summary">No report loaded.</p>
+
+<div id="drop">
+  Drop a <code>signet-report-v1</code> JSON file here, or
+  <input type="file" id="pick" accept=".json,application/json">
+  <div class="hint">The file is read in this browser with FileReader and JSON.parse. The page loads no other file, runs no code from the report and sends nothing anywhere.</div>
+</div>
+<div id="error" class="err"></div>
+<div id="out"></div>
+
+<script>
+"use strict";
+(function () {
+  var out = document.getElementById("out");
+  var errBox = document.getElementById("error");
+  var summary = document.getElementById("summary");
+
+  function el(tag, text, cls) {
+    var e = document.createElement(tag);
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    if (cls) e.className = cls;
+    return e;
+  }
+  function verdict(v) {
+    var s = (v === undefined || v === null || v === "") ? "NA" : String(v);
+    return el("span", s, "v " + s.replace(/[^A-Za-z]/g, ""));
+  }
+  function cell(row, content) {
+    var td = document.createElement("td");
+    if (content && content.nodeType) td.appendChild(content); else td.textContent = content === undefined || content === null ? "" : String(content);
+    row.appendChild(td);
+    return td;
+  }
+  function table(headers) {
+    var t = document.createElement("table");
+    var tr = document.createElement("tr");
+    headers.forEach(function (h) { tr.appendChild(el("th", h)); });
+    var head = document.createElement("thead");
+    head.appendChild(tr);
+    t.appendChild(head);
+    t.appendChild(document.createElement("tbody"));
+    return t;
+  }
+  function add(t, cells) {
+    var tr = document.createElement("tr");
+    cells.forEach(function (c) { cell(tr, c); });
+    t.lastChild.appendChild(tr);
+  }
+  function arr(x) { return Array.isArray(x) ? x : []; }
+  function diffText(d) {
+    var line = d.status + " PCR " + d.pcr + " " + d.path;
+    if (d.expected || d.got) line += " (expected " + (d.expected || "?") + ", got " + (d.got || "?") + ")";
+    return line;
+  }
+  function diffList(diffs) {
+    if (!diffs.length) return el("span", "none", "hint");
+    var ul = el("ul", null, "diff");
+    diffs.forEach(function (d) { ul.appendChild(el("li", diffText(d))); });
+    return ul;
+  }
+
+  function render(r) {
+    out.textContent = "";
+    errBox.textContent = "";
+    if (!r || r.schema !== "signet-report-v1") {
+      throw new Error("not a signet-report-v1 document (schema is " + JSON.stringify(r && r.schema) + ")");
+    }
+    var profiles = arr(r.profiles);
+    summary.textContent = "commit " + (r.commit || "unknown") + " | evidence level " + (r.evidence_level || "unknown") +
+      " | " + profiles.length + " profile" + (profiles.length === 1 ? "" : "s");
+
+    var hasPhases = profiles.some(function (p) { return arr(p.phases).length > 0; });
+    var hasStates = profiles.some(function (p) { return arr(p.state_checks).length > 0; });
+    if (!hasPhases && !hasStates) {
+      out.appendChild(el("p", "This report has no phases or state checks to show.", "hint"));
+      return;
+    }
+    var vt = table(["Profile", "Phase", "Role", "Verdict", "PCRs", "Gate", "Files that differ (from the guest's own log, not attested)"]);
+    var pcr4 = table(["Profile", "Phase", "Verdict"]);
+    var states = table(["Profile", "Check", "Verdict", "Detail"]);
+
+    profiles.forEach(function (p) {
+      if (arr(p.phases).length) add(vt, [el("strong", p.profile), "", "", verdict(p.verdict), "", "", p.evidence_class || ""]);
+      arr(p.phases).forEach(function (ph) {
+        var pcrs = arr(ph.pcrs);
+        add(vt, ["", ph.name, ph.role, verdict(ph.verdict), pcrs.join(", "), verdict(ph.gate), diffList(arr(ph.file_diffs))]);
+        if (pcrs.indexOf(4) >= 0) add(pcr4, [p.profile, ph.name, verdict(ph.verdict)]);
+      });
+      arr(p.state_checks).forEach(function (c) {
+        add(states, [p.profile, c.name, verdict(c.verdict), c.detail || ""]);
+      });
+    });
+
+    if (hasPhases) {
+      out.appendChild(el("h2", "Verdicts"));
+      out.appendChild(vt);
+    }
+    if (pcr4.lastChild.children.length) {
+      out.appendChild(el("h2", "Phases whose quote includes PCR 4"));
+      out.appendChild(pcr4);
+    }
+    if (hasStates) {
+      out.appendChild(el("h2", "State checks"));
+      out.appendChild(states);
+    }
+  }
+
+  function show(r) {
+    try { render(r); } catch (e) { out.textContent = ""; errBox.textContent = "Cannot render: " + e.message; }
+  }
+  function loadFile(f) {
+    var rd = new FileReader();
+    rd.onload = function () {
+      try { show(JSON.parse(String(rd.result))); } catch (e) { out.textContent = ""; errBox.textContent = "Cannot read " + f.name + ": " + e.message; }
+    };
+    rd.readAsText(f);
+  }
+
+  var drop = document.getElementById("drop");
+  ["dragenter", "dragover"].forEach(function (n) {
+    drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.add("over"); });
+  });
+  ["dragleave", "drop"].forEach(function (n) {
+    drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.remove("over"); });
+  });
+  drop.addEventListener("drop", function (e) {
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) loadFile(f);
+  });
+  document.getElementById("pick").addEventListener("change", function (e) {
+    if (e.target.files[0]) loadFile(e.target.files[0]);
+  });
+
+})();
+</script>
+</body>
+</html>

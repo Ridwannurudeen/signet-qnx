@@ -117,12 +117,32 @@ def predict_firmware_pcr4(path, application=None):
     return value
 
 
-def read_eventlog(path):
-    """Returns [(pcr, digest, path)] in log order, rejecting anything ambiguous."""
-    entries = []
+EVENTLOG_V2_HEADER = "# signet-eventlog-v2"
+FILE_EVENT_PREFIX = b"signet-file-v1\x00"
+
+
+class EventLog(list):
+    """[(pcr, file_digest, path)] in log order, plus the log format version."""
+    version = 1
+
+
+def read_eventlog(path, expect_version=None):
+    """Returns an EventLog of (pcr, file_digest, path) in log order, rejecting anything ambiguous.
+
+    A log whose header line is "# signet-eventlog-v2" is replayed path-bound (see
+    event_digest); a log without the header is the v1 format and replays the raw digest.
+    With expect_version the verifier pins the format: a log that declares another
+    version is rejected, so a log cannot choose a weaker replay for itself.
+    """
+    entries = EventLog()
     with open(path, "r", encoding="utf-8") as f:
         for n, line in enumerate(f, 1):
             line = line.strip()
+            if line == EVENTLOG_V2_HEADER:
+                if entries:
+                    raise Malformed(f"{path}:{n}: the version header must precede the measurements")
+                entries.version = 2
+                continue
             if not line or line.startswith("#"):
                 continue
             parts = line.split(" ", 2)
@@ -140,15 +160,71 @@ def read_eventlog(path):
             entries.append((pcr, digest, parts[2]))
     if not entries:
         raise Malformed(f"{path}: no measurements")
+    if expect_version is not None and entries.version != expect_version:
+        raise Malformed(f"{path}: the log is format v{entries.version}, but the verifier is "
+                        f"pinned to v{expect_version} (--log-format {expect_version})")
     return entries
+
+
+def event_digest(version, digest, path):
+    """The value extended for one log entry. v1 extends the file digest; v2 binds the path
+    into it, so moving a file between paths that share a PCR changes the PCR."""
+    if version == 1:
+        return digest
+    return hashlib.sha256(FILE_EVENT_PREFIX + path.encode("utf-8") + b"\x00" + digest).digest()
 
 
 def replay(entries):
     """PCR extend is PCR = SHA256(PCR || digest); all measured PCRs start at zero."""
+    version = getattr(entries, "version", 1)
     pcrs = {}
-    for pcr, digest, _ in entries:
-        pcrs[pcr] = hashlib.sha256(pcrs.get(pcr, bytes(DIGEST_LEN)) + digest).digest()
+    for pcr, digest, path in entries:
+        extended = event_digest(version, digest, path)
+        pcrs[pcr] = hashlib.sha256(pcrs.get(pcr, bytes(DIGEST_LEN)) + extended).digest()
     return pcrs
+
+
+def diff_eventlogs(reference, entries, pcrs):
+    """Per-file differences between a reference log and a log, for the given PCRs.
+    Returns diagnostic lines: CHANGED (same path, other digest), MISSING (only in the
+    reference) and UNEXPECTED (only in the log)."""
+    lines = []
+    for pcr in sorted(pcrs):
+        want, got = {}, {}
+        for p, d, name in reference:
+            if p == pcr:
+                want.setdefault(name, []).append(d)
+        for p, d, name in entries:
+            if p == pcr:
+                got.setdefault(name, []).append(d)
+        for name in sorted(set(want) | set(got)):
+            w, g = want.get(name, []), got.get(name, [])
+            if name not in got:
+                lines.append(f"  MISSING PCR {pcr} {name}")
+            elif name not in want:
+                lines.append(f"  UNEXPECTED PCR {pcr} {name}")
+            elif w != g:
+                n = max(len(w), len(g))
+                for i in range(n):
+                    if i >= len(g):
+                        lines.append(f"  MISSING PCR {pcr} {name}")
+                    elif i >= len(w):
+                        lines.append(f"  UNEXPECTED PCR {pcr} {name}")
+                    elif w[i] != g[i]:
+                        lines.append(f"  CHANGED PCR {pcr} {name} (expected {w[i].hex()[:16]}..., "
+                                     f"got {g[i].hex()[:16]}...)")
+    return lines
+
+
+def report_file_diff(reference_path, entries, pcrs, attested=True):
+    """Prints the per-file diff. It comes from the guest's own log, so it is a diagnostic;
+    when the log does not replay to the signed quote it is labelled unverified."""
+    if not reference_path or not pcrs:
+        return
+    if not attested:
+        print("file diff (unverified: the log does not match the quote):", file=sys.stderr)
+    for line in diff_eventlogs(read_eventlog(reference_path), entries, pcrs):
+        print(line, file=sys.stderr)
 
 
 def parse_attest(msg):
@@ -305,12 +381,16 @@ def cmd_efi_digest(args):
     return 0
 
 
+def pinned_version(args):
+    return getattr(args, "log_format", 1)
+
+
 def cmd_reference(args):
     application = getattr(args, "efi_authenticode", None)
     firmware = bool(args.efi or application)
     if firmware and not args.pcrs:
         raise Malformed("--efi reference requires --pcrs including PCR 4")
-    entries = read_eventlog(args.eventlog)
+    entries = read_eventlog(args.eventlog, pinned_version(args))
     pcrs = measured_values(entries, args.efi, application)
     selection = getattr(args, "pcrs_selection", None)
     default_selection = ([4] if firmware else []) + list(
@@ -329,6 +409,10 @@ def cmd_reference(args):
     with open(args.output, "wb") as f:
         for p in sorted(pcrs):
             f.write(pcrs[p])
+    save = getattr(args, "save_eventlog", None)
+    if save:
+        with open(save, "wb") as f:
+            f.write(read_file(args.eventlog))
     print(f"verdict: PASS, reference for {len(pcrs)} PCRs from {len(entries)} measurements")
     return 0
 
@@ -366,7 +450,7 @@ def cmd_verify(args):
     if not firmware and any(4 in pcrs for _, pcrs in selections):
         raise Malformed("firmware reference requires --efi release.efi or --efi-authenticode")
     expected = load_expected(args.expected, getattr(args, "pcrs_selection", None), firmware)
-    entries = read_eventlog(args.eventlog)
+    entries = read_eventlog(args.eventlog, pinned_version(args))
     pcrs = measured_values(entries, args.efi, application)
     try:
         if selections != [(TPM_ALG_SHA256, sorted(expected))]:
@@ -378,6 +462,10 @@ def cmd_verify(args):
         digest = pcr_digest(selections, pcrs)
     except Malformed as e:
         print(f"verdict: FAIL, {e}", file=sys.stderr)
+        report_file_diff(getattr(args, "reference_eventlog", None), entries,
+                         [p for p in set(pcrs) | set(expected)
+                          if PCR_FIRST <= p <= PCR_LAST and pcrs.get(p) != expected.get(p)],
+                         attested=False)
         return 1
     if digest != signed_digest:
         if firmware and all(pcrs.get(p) == expected[p] for p in expected if p != 4):
@@ -388,6 +476,9 @@ def cmd_verify(args):
             cause = "the event log does not replay to the quoted PCR digest"
         print("verdict: FAIL, " + cause, file=sys.stderr)
         print_pcrs(pcrs, "replay ")
+        report_file_diff(getattr(args, "reference_eventlog", None), entries,
+                         [p for p in pcrs if PCR_FIRST <= p <= PCR_LAST and pcrs[p] != expected.get(p)],
+                         attested=False)
         return 1
     checked = sorted({p for _, ps in selections for p in ps})
     bad = [p for p in checked if pcrs.get(p) != expected.get(p)]
@@ -397,6 +488,8 @@ def cmd_verify(args):
               " differs from the release reference", file=sys.stderr)
         for p in bad:
             print(f"  PCR {p:2d} expected {expected.get(p, b'').hex()}", file=sys.stderr)
+        report_file_diff(getattr(args, "reference_eventlog", None), entries,
+                         [p for p in bad if PCR_FIRST <= p <= PCR_LAST])
         return 1
     print(f"verdict: PASS, quote signature valid, {len(entries)} measurements replay, "
           f"{len(checked)} PCRs match the release reference")
@@ -416,6 +509,9 @@ def main():
                    help="pinned Authenticode SHA-256 of that application, instead of --efi")
     r.add_argument("--pcrs-selection", type=parse_pcr_selection,
                    help="PCR numbers in raw digest order; required for noncontiguous PCRs")
+    r.add_argument("--log-format", type=int, choices=(1, 2), default=1,
+                   help="event log format the verifier requires (default 1); a log of another version is rejected")
+    r.add_argument("--save-eventlog", help="also keep a copy of the event log, for verify --reference-eventlog")
     r.add_argument("-o", "--output", required=True)
     r.set_defaults(func=cmd_reference)
 
@@ -430,6 +526,10 @@ def main():
     v.add_argument("--sig", required=True)
     v.add_argument("--eventlog", required=True)
     v.add_argument("--expected", required=True, help="reference PCR file")
+    v.add_argument("--log-format", type=int, choices=(1, 2), default=1,
+                   help="event log format the verifier requires (default 1); a log of another version is rejected")
+    v.add_argument("--reference-eventlog",
+                   help="event log saved by reference --save-eventlog; on a FAIL, lists the changed, missing and unexpected files")
     f = v.add_mutually_exclusive_group()
     f.add_argument("--efi", help="release EFI application required by firmware references")
     f.add_argument("--efi-authenticode", type=parse_authenticode,
