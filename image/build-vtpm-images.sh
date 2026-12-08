@@ -129,7 +129,18 @@ for phase in $phases; do
     mkifs -nn "$SIGNET_WORK/inner-$phase.build" "$SIGNET_WORK/inner-$phase.ifs"
 done
 embedded=$(mktemp -d "$SIGNET_WORK/embedded.XXXXXX")
-trap 'rm -r "$embedded"' EXIT
+# dumpifs -b leaves write-protected files, so rm -r would prompt on a terminal.
+# Remove only the scratch directory created above, without prompting.
+remove_embedded() {
+    case "${embedded:-}" in
+        "$SIGNET_WORK"/embedded.?*) ;;
+        *) echo 'refusing to remove an unexpected scratch path' >&2; return 1 ;;
+    esac
+    [ -d "$embedded" ] || return 0
+    chmod -R u+w -- "$embedded"
+    rm -rf -- "$embedded"
+}
+trap remove_embedded EXIT
 dumpifs -b -d "$embedded" -f devc-tpm -f libtss2-tcti-device.so.0 -f signet-measure "$SIGNET_WORK/inner-genuine.ifs"
 mkdir "$embedded/tampered"
 dumpifs -b -d "$embedded/tampered" -f signet-measure "$SIGNET_WORK/inner-tampered.ifs"
@@ -172,5 +183,5 @@ if guest_b.exists():
     manifest[-1] = (10, '/proc/boot/vtpm-guest.sh', guest_b)
     (work / 'expected-l3b.pcrs').write_bytes(predict(manifest))
 PY
-rm -r "$embedded"
+remove_embedded
 trap - EXIT

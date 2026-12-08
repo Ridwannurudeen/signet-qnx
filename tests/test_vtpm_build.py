@@ -50,6 +50,9 @@ elif name == "dumpifs":
             if args[-1].endswith("inner-tampered.ifs") and args[index + 1] == "signet-measure":
                 source = Path(os.environ["SIGNET_WORK"]) / "tampered-signet-measure"
             shutil.copyfile(source, output / args[index + 1])
+            (output / args[index + 1]).chmod(0o444)
+    if output.name == "tampered":
+        output.chmod(0o555)
 elif name == "df":
     print("Filesystem 1024-blocks Used Available Capacity Mounted on\nfixture 9999999 0 9999999 0% .")
 '''
@@ -114,6 +117,13 @@ class VtpmBuildTests(unittest.TestCase):
                                 env=self.env, capture_output=True, text=True, timeout=20)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not write event log v2", result.stdout + result.stderr)
+    def test_scratch_tree_is_removed_without_prompting(self):
+        # The dumpifs stub leaves read-only files and a read-only directory.
+        self.build()
+        self.assertEqual(list(self.work.glob("embedded.*")), [])
+        script = (REPO / "image/build-vtpm-images.sh").read_text()
+        self.assertNotIn('rm -r "$embedded"', script)
+
     def test_a_v2_measurer_predicts_the_path_bound_extend(self):
         self.build()
         self.assertEqual((self.work / "expected.log-format").read_text(), "2\n")
