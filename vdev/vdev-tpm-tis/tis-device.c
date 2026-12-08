@@ -17,6 +17,9 @@
 #define DATA_AVAILABLE 0x10
 #define EXPECT 0x08
 #define RESPONSE_RETRY 0x02
+/* Write-only STS commandCancel bit; cancels the executing command (returns
+ * TPM_RC_CANCELLED). Ignored outside command execution. */
+#define COMMAND_CANCEL (1u << 24)
 #define TPM_FAMILY_2 (1u << 26)
 
 void tis_wipe(void *data, size_t size) {
@@ -133,8 +136,14 @@ void tis_complete(struct tis_device *dev, const uint8_t *response, size_t size, 
         memcpy(dev->response, failure, sizeof(failure));
         dev->rsp_len = sizeof(failure);
     } else {
-        memcpy(dev->response, response, size);
-        dev->rsp_len = size;
+        if (size > sizeof(dev->response)) {
+            uint8_t failure[TPM_HEADER_SIZE] = {0x80, 1, 0, 0, 0, 10, 0, 0, 1, 0x01};
+            memcpy(dev->response, failure, sizeof(failure));
+            dev->rsp_len = sizeof(failure);
+        } else {
+            memcpy(dev->response, response, size);
+            dev->rsp_len = size;
+        }
     }
     tis_wipe(dev->command, sizeof(dev->command));
     dev->cmd_len = 0;
@@ -154,7 +163,11 @@ enum tis_action tis_write(struct tis_device *dev, unsigned offset, unsigned widt
         for (unsigned i = 0; i < width; i++) {
             receive_byte(dev, (uint8_t)(value >> (8 * i)));
         }
-    } else if (dev->active && offset == STATUS) {
+    } else if (dev->active && (offset & ~3u) == STATUS && offset + width <= STATUS + 4) {
+        /* Accept sub-word writes across the STATUS register (the commandCancel bit
+         * lives at byte STATUS+3); shift the value to the bit position the offset addresses. */
+        value &= width == 4 ? 0xffffffffu : ((1u << (8u * width)) - 1u);
+        value <<= (offset & 3u) * 8;
         if (value & COMMAND_READY) {
             tis_reset(dev);
             dev->active = true;
@@ -179,6 +192,14 @@ enum tis_action tis_write(struct tis_device *dev, unsigned offset, unsigned widt
             if (dev->phase == TIS_RESPONSE) {
                 dev->rsp_pos = 0;
             }
+        }
+        if (value & COMMAND_CANCEL) {
+            if (dev->phase == TIS_EXECUTING) {
+                uint8_t cancelled[TPM_HEADER_SIZE] = {0x80, 0x01, 0, 0, 0, 0x0a, 0, 0, 0x09, 0x09};
+                tis_complete(dev, cancelled, sizeof(cancelled), 0);
+                return TIS_ABORT;
+            }
+            /* commandCancel outside command execution is ignored. */
         }
     }
     return TIS_NO_ACTION;

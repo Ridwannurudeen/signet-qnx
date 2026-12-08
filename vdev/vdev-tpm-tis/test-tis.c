@@ -11,6 +11,7 @@
 #define READY 0x40
 #define GO 0x20
 #define RETRY 0x02
+#define CANCEL (1u << 24)
 
 static struct tis_device dev;
 static const uint8_t random_cmd[] = {0x80, 1, 0, 0, 0, 12, 0, 0, 1, 0x7b, 0, 1};
@@ -124,6 +125,62 @@ int main(void) {
     assert(!dev.active && dev.phase == TIS_IDLE);
     wr(ACCESS, 1, 2);
     assert(wr(STS, 1, GO) == TIS_NO_ACTION);
+    /* STS commandCancel (bit 24) during execution aborts and returns TPM_RC_CANCELLED. */
+    send_command(random_cmd, sizeof(random_cmd));
+    assert(wr(STS, 4, GO | 0x80) == TIS_SUBMIT);
+    assert(dev.phase == TIS_EXECUTING);
+    assert(wr(STS, 4, CANCEL) == TIS_ABORT);
+    {
+        const uint8_t cancelled[] = {0x80, 0x01, 0, 0, 0, 0x0a, 0, 0, 0x09, 0x09};
+        consume(cancelled, sizeof(cancelled));
+    }
+    /* commandCancel outside command execution is ignored. */
+    assert(wr(STS, 4, CANCEL) == TIS_NO_ACTION);
+    assert(dev.phase != TIS_EXECUTING);
+
+    /* A byte or halfword write to the STS byte that holds the cancel bit cancels too: the
+     * value is placed at the bit position the offset addresses. */
+    send_command(random_cmd, sizeof(random_cmd));
+    assert(wr(STS, 1, GO) == TIS_SUBMIT && dev.phase == TIS_EXECUTING);
+    /* Other bytes of STS carry no command bits here and leave the command running. */
+    assert(wr(STS + 1, 1, 0x01) == TIS_NO_ACTION && dev.phase == TIS_EXECUTING);
+    assert(wr(STS + 2, 1, 0x01) == TIS_NO_ACTION && dev.phase == TIS_EXECUTING);
+    assert(wr(STS + 1, 2, 0x0101) == TIS_NO_ACTION && dev.phase == TIS_EXECUTING);
+    assert(wr(STS + 3, 1, 0x01) == TIS_ABORT);
+    {
+        const uint8_t cancelled[] = {0x80, 0x01, 0, 0, 0, 0x0a, 0, 0, 0x09, 0x09};
+        consume(cancelled, sizeof(cancelled));
+    }
+    send_command(random_cmd, sizeof(random_cmd));
+    assert(wr(STS, 1, GO) == TIS_SUBMIT && dev.phase == TIS_EXECUTING);
+    assert(wr(STS + 2, 2, 0x0100) == TIS_ABORT);
+    {
+        const uint8_t cancelled[] = {0x80, 0x01, 0, 0, 0, 0x0a, 0, 0, 0x09, 0x09};
+        consume(cancelled, sizeof(cancelled));
+    }
+    /* The same byte write outside execution is ignored. */
+    assert(wr(STS + 3, 1, 0x01) == TIS_NO_ACTION && dev.phase == TIS_RESPONSE);
+    assert(wr(STS, 1, READY | 0x80) == TIS_ABORT);
+
+    /* A backend reply larger than the device's response buffer is replaced by a failure
+     * response; nothing past the buffer is copied. */
+    send_command(random_cmd, sizeof(random_cmd));
+    assert(wr(STS, 1, GO) == TIS_SUBMIT);
+    {
+        static uint8_t oversize[TPM_BUFSIZE + 64];
+        const uint8_t overflow[] = {0x80, 1, 0, 0, 0, 10, 0, 0, 1, 1};
+        memset(oversize, 0xa5, sizeof(oversize));
+        tis_complete(&dev, oversize, sizeof(oversize), 0);
+        assert(dev.rsp_len == sizeof(overflow));
+        consume(overflow, sizeof(overflow));
+        /* The largest reply that fits is delivered whole. */
+        assert(wr(STS, 1, READY | 0x80) == TIS_ABORT);
+        send_command(random_cmd, sizeof(random_cmd));
+        assert(wr(STS, 1, GO) == TIS_SUBMIT);
+        tis_complete(&dev, oversize, TPM_BUFSIZE, 0);
+        assert(dev.rsp_len == TPM_BUFSIZE);
+        assert(tis_read(&dev, FIFO, 1) == 0xa5);
+    }
     tis_reset(&dev);
     expect_wiped();
     puts("TIS register checks passed");

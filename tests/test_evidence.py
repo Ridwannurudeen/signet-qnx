@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from evidence_source import pinned_source
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
@@ -350,11 +351,10 @@ class EvidenceTests(unittest.TestCase):
             cls.env[key] = str(cls.shared)
         cls.git_env = EVIDENCE["git_environment"]()
         cls.flags = EVIDENCE["qualify_git"](cls.shared)
-        cls.commit = (
-            EVIDENCE["git"](ROOT, "rev-parse", "HEAD", flags=cls.flags).decode().strip()
-        )
+        # The pinned commit's signet-measure.c decides the expected event log format.
+        cls.source, cls.commit = pinned_source(cls.shared, cls.log_version)
         verifier = EVIDENCE["git"](
-            ROOT, "show", cls.commit + ":host/signet-verify", flags=cls.flags
+            cls.source, "show", cls.commit + ":host/signet-verify", flags=cls.flags
         )
         verifier_file = cls.shared / "signet-verify"
         verifier_file.write_bytes(verifier)
@@ -365,7 +365,10 @@ class EvidenceTests(unittest.TestCase):
             serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
         )
         manifest = EVIDENCE["git"](
-            ROOT, "show", cls.commit + ":image/etc/signet/measure.list", flags=cls.flags
+            cls.source,
+            "show",
+            cls.commit + ":image/etc/signet/measure.list",
+            flags=cls.flags,
         ).decode()
         cls.pcr9_paths = [
             line.split()[1] for line in manifest.splitlines() if line.startswith("9 ")
@@ -388,7 +391,7 @@ class EvidenceTests(unittest.TestCase):
         cls.release = b"".join(pcrs[p] for p in (8, 9, 10))
         cls.pins = [
             "--source",
-            str(ROOT),
+            str(cls.source),
             "--commit",
             cls.commit,
             "--ak-sha256",
@@ -576,6 +579,32 @@ class EvidenceTests(unittest.TestCase):
                 record["verify_release"]["returncode"], 1 if phase == "tampered" else 0
             )
 
+    def test_report_json_matches_the_contract(self):
+        report = self.path / "report.json"
+        result = self.cli("verify", self.subject, "--json", report)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        document = json.loads(report.read_text())
+        self.assertEqual(document["schema"], "signet-report-v1")
+        self.assertEqual(document["commit"], self.commit)
+        self.assertEqual(document["evidence_level"], "L1")
+        profiles = document["profiles"]
+        self.assertEqual(len(profiles), 1)
+        profile = profiles[0]
+        self.assertEqual(profile["profile"], EVIDENCE["PROFILE"])
+        self.assertEqual(profile["verdict"], "PASS")
+        self.assertEqual(profile["evidence_class"], "synthetic")
+        phases = profile["phases"]
+        self.assertEqual([p["name"] for p in phases], ["genuine", "tampered", "restored"])
+        self.assertEqual([p["role"] for p in phases], ["baseline", "baseline", "baseline"])
+        self.assertEqual([p["verdict"] for p in phases], ["PASS", "FAIL", "PASS"])
+        self.assertTrue(all(p["pcrs"] == [8, 9, 10] for p in phases))
+        self.assertEqual([p["gate"] for p in phases], ["OPEN", "CLOSED", "OPEN"])
+        self.assertEqual(
+            phases[1]["file_diffs"],
+            [{"status": "CHANGED", "pcr": 9, "path": "/system/bin/signet-controller"}],
+        )
+        self.assertEqual(profile["state_checks"], [])
+
     def test_git_qualifies_once_and_protects_every_source_read(self):
         run = subprocess.run
         reads = []
@@ -588,7 +617,7 @@ class EvidenceTests(unittest.TestCase):
                 self.assertIn("--no-replace-objects", command)
                 if "version" in command:
                     qualifications.append(command)
-                if str(ROOT) in command:
+                if str(self.source) in command:
                     reads.append(command)
                     self.assertEqual(
                         tuple(command[1 : command.index("-C")]), self.flags
@@ -599,7 +628,8 @@ class EvidenceTests(unittest.TestCase):
             code = self.run_in_process(["verify", str(self.subject)])
         self.assertEqual(code, 0, self.command_output)
         self.assertEqual(len(qualifications), 1)
-        self.assertEqual(len(reads), 4)
+        # commit, tree, verifier, PCR 9 manifest and the measurer source (the log format).
+        self.assertEqual(len(reads), 5)
 
     def test_missing_and_extra_artifacts(self):
         for relative in (
@@ -1071,11 +1101,15 @@ class EvidenceTests(unittest.TestCase):
             (self.commit + ":" + name, "tree")
             for name in ("host", "image", "image/etc", "image/etc/signet")
         ]
+        selectors += [
+            (self.commit + ":" + name, "tree") for name in ("src", "src/measure")
+        ]
         selectors += [(self.commit + ":image/etc/signet/measure.list", "blob")]
+        selectors += [(self.commit + ":src/measure/signet-measure.c", "blob")]
         if not missing_verifier:
             selectors += [(self.commit + ":host/signet-verify", "blob")]
         for selector, kind in selectors:
-            data = self.fixture_git(ROOT, "cat-file", kind, selector)
+            data = self.fixture_git(self.source, "cat-file", kind, selector)
             self.fixture_git(
                 repository, "hash-object", "-w", "-t", kind, "--stdin", data=data
             )
@@ -1086,7 +1120,7 @@ class EvidenceTests(unittest.TestCase):
     def test_replace_ref_cannot_change_pinned_source(self):
         repository, pins = self.source_fixture()
         old = (
-            self.fixture_git(ROOT, "rev-parse", self.commit + ":host/signet-verify")
+            self.fixture_git(self.source, "rev-parse", self.commit + ":host/signet-verify")
             .decode()
             .strip()
         )
@@ -1528,6 +1562,36 @@ class EvidenceTests(unittest.TestCase):
                 EVIDENCE["publish"](staged, output)
         self.assertFalse(output.exists())
         self.assertEqual(list(self.path.glob("." + output.name + ".stage-*")), [])
+
+    def change_format(self, phases):
+        """Rewrite the logs of the given phases into the other format, keeping the PCRs they
+        replay to: v2 becomes the v1 log of path-bound digests, v1 gains the v2 header."""
+        for phase in phases:
+            path = self.subject / phase / "eventlog"
+            if self.log_version == 1:
+                path.write_text("# signet-eventlog-v2\n" + path.read_text())
+                continue
+            rows = []
+            for line in path.read_text().splitlines():
+                if line.startswith("#"):
+                    continue
+                pcr, value, name = line.split(" ", 2)
+                bound = b"signet-file-v1\0" + name.encode() + b"\0" + bytes.fromhex(value)
+                rows.append(f"{pcr} {hashlib.sha256(bound).hexdigest()} {name}")
+            path.write_text("\n".join(rows) + "\n")
+        self.rehash()
+
+    def test_no_log_can_choose_another_format(self):
+        self.change_format(EVIDENCE["PHASES"])
+        self.assertIn(
+            f"the pinned commit writes v{self.log_version}", self.assert_rejected().stderr
+        )
+
+    def test_one_log_of_another_format_is_rejected(self):
+        self.change_format(EVIDENCE["PHASES"][-1:])
+        self.assertIn(
+            f"the pinned commit writes v{self.log_version}", self.assert_rejected().stderr
+        )
 
 
 class EvidenceV2Tests(EvidenceTests):

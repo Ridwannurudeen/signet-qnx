@@ -2,8 +2,10 @@
 """Capture, pack and verify offline Signet evidence (no guest, TPM, VM, SSH or port)."""
 
 import argparse
+import ast
 import errno
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -18,12 +20,16 @@ import tempfile
 
 PROFILE = "signet-baseline-pcr8-10-v1"
 FIRMWARE_PROFILE = "signet-firmware-root-v1"
-VTPM_PROFILE = "signet-vtpm-v1"
-PROFILES = (PROFILE, FIRMWARE_PROFILE, VTPM_PROFILE)
+VTPM_PROFILE = "signet-vtpm-stage2-v1"
+HOST_CHAIN_PROFILE = "signet-vtpm-host-chain-v1"
+TWO_GUEST_PROFILE = "signet-vtpm-two-guest-v1"
+PROFILES = (PROFILE, FIRMWARE_PROFILE, VTPM_PROFILE, HOST_CHAIN_PROFILE, TWO_GUEST_PROFILE)
 
 PHASES = ("genuine", "tampered", "restored")
 FIRMWARE_PHASES = ("genuine", "firmware-tampered", "firmware-restored")
-VTPM_PHASES = ("genuine",)
+VTPM_PHASES = ("genuine", "tampered", "restored")
+HOST_CHAIN_PHASES = ("genuine", "tampered")
+TWO_GUEST_PHASES = ("guest-a", "guest-b")
 
 INPUTS = {
     "ak.pem": "ak.pem",
@@ -46,10 +52,39 @@ VTPM_INPUTS = {
     "quote.sig": "quote.sig",
     "nonce.hex": "nonce.hex",
 }
+# The host chain reuses the same filenames for the OUTER host's own quote,
+# plus one top-level artifact: the guest's genuine quote message, which the host
+# quote's qualifyingData binds to.
+HOST_CHAIN_INPUTS = dict(VTPM_INPUTS)
+HOST_CHAIN_BIND_ARTIFACT = "bind-quote.msg"
+HOST_CHAIN_BIND_SIG = "bind-quote.sig"
+HOST_CHAIN_BIND_AK = "bind-ak.pem"
+HOST_CHAIN_BIND_REFERENCE = "bind-reference.pcrs"
+TWO_GUEST_INPUTS = dict(VTPM_INPUTS)
 
 ARTIFACTS = set(INPUTS) | {"gate.log", "checks.json"}
 FIRMWARE_ARTIFACTS = set(FIRMWARE_INPUTS) | {"gate.log", "checks.json"}
 VTPM_ARTIFACTS = set(VTPM_INPUTS) | {"checks.json"}
+HOST_CHAIN_ARTIFACTS = set(HOST_CHAIN_INPUTS) | {"checks.json"}
+TWO_GUEST_ARTIFACTS = set(TWO_GUEST_INPUTS) | {"checks.json"}
+
+# Stage 2 state-integrity checks, in the order vtpm-trial.sh records them. The
+# bundle carries a top-level state_checks.json (not per-phase) with one entry
+# each: {"name": ..., "verdict": "PASS", "detail": ...}.
+VTPM_STATE_CHECKS = (
+    "persistent-ak-reload",
+    "cross-guest-swap-refusal",
+    "nv-rollback-refusal",
+    "missing-state-refusal",
+    "host-tpm-failure-refusal",
+)
+VTPM_STATE_CHECKS_ARTIFACT = "state_checks.json"
+
+# The host quote's qualifyingData is SHA256 over this label, the bind nonce, the
+# guest id, the guest AK name and the guest quote digest (vtpmd's --bind-quote).
+# v2 length-prefixes the guest id and AK name so the fields cannot be shifted.
+BIND_LABEL = b"signet-vtpm-bind-v2\0"
+
 
 OPEN = "signet-gate: key unsealed; starting signet-controller"
 CLOSED = (
@@ -57,17 +92,12 @@ CLOSED = (
     "policy; not starting signet-controller"
 )
 ARMED = r"signet-controller: armed, key fingerprint ([0-9a-f]{16})"
-LIMIT = 4 * 1024 * 1024
+# Largest single artifact the verifier will read. The ARM firmware-root release.efi
+# wraps the whole IFS (about 14 MiB), so this must exceed it.
+LIMIT = 16 * 1024 * 1024
 
-# The vTPM inner guest must measure exactly these four entries, in this order.
-# This is a tool-defined constant, not read from the pinned commit; a test keeps it
-# equal to the ``manifest`` in ``image/build-vtpm-images.sh``.
-VTPM_INVENTORY = (
-    (8, "/proc/boot/devc-tpm"),
-    (9, "/proc/boot/libtss2-tcti-device.so.0"),
-    (9, "/proc/boot/signet-measure"),
-    (10, "/proc/boot/vtpm-guest.sh"),
-)
+# The guest inventory is read from the pinned commit's image/build-vtpm-images.sh when a
+# bundle is verified (source_vtpm_inventory); nothing is read from the working copy here.
 
 FW_REFERENCE_PCR4 = "verdict: FAIL, replay disagrees with the TPM on PCR 4\n"
 FW_VERIFY_FAIL = (
@@ -79,18 +109,30 @@ PROFILE_PHASES = {
     PROFILE: PHASES,
     FIRMWARE_PROFILE: FIRMWARE_PHASES,
     VTPM_PROFILE: VTPM_PHASES,
+    HOST_CHAIN_PROFILE: HOST_CHAIN_PHASES,
+    TWO_GUEST_PROFILE: TWO_GUEST_PHASES,
 }
 PROFILE_INPUTS = {
     PROFILE: INPUTS,
     FIRMWARE_PROFILE: FIRMWARE_INPUTS,
     VTPM_PROFILE: VTPM_INPUTS,
+    HOST_CHAIN_PROFILE: HOST_CHAIN_INPUTS,
+    TWO_GUEST_PROFILE: TWO_GUEST_INPUTS,
 }
 PROFILE_ARTIFACTS = {
     PROFILE: ARTIFACTS,
     FIRMWARE_PROFILE: FIRMWARE_ARTIFACTS,
     VTPM_PROFILE: VTPM_ARTIFACTS,
+    HOST_CHAIN_PROFILE: HOST_CHAIN_ARTIFACTS,
+    TWO_GUEST_PROFILE: TWO_GUEST_ARTIFACTS,
 }
-PROFILE_GATE = {PROFILE: True, FIRMWARE_PROFILE: True, VTPM_PROFILE: False}
+PROFILE_GATE = {
+    PROFILE: True,
+    FIRMWARE_PROFILE: True,
+    VTPM_PROFILE: False,
+    HOST_CHAIN_PROFILE: False,
+    TWO_GUEST_PROFILE: False,
+}
 PROFILE_MANIFEST_KEYS = {
     PROFILE: {
         "profile",
@@ -119,6 +161,30 @@ PROFILE_MANIFEST_KEYS = {
         "reference_sha256",
         "files",
     },
+    HOST_CHAIN_PROFILE: {
+        "profile",
+        "evidence_class",
+        "source",
+        "ak_sha256",
+        "reference_sha256",
+        "bind_nonce",
+        "tampered_bind_nonce",
+        "guest_id",
+        "guest_ak_name",
+        "guest_ak_sha256",
+        "guest_reference_sha256",
+        "files",
+    },
+    TWO_GUEST_PROFILE: {
+        "profile",
+        "evidence_class",
+        "source",
+        "ak_sha256",
+        "reference_sha256",
+        "guest_b_ak_sha256",
+        "guest_b_reference_sha256",
+        "files",
+    },
 }
 
 PUBLIC_PEM = (
@@ -141,28 +207,120 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-EVENTLOG_V2_HEADER = "# signet-eventlog-v2\n"
+def compute_bind_digest(nonce_hex, guest_id, ak_name_hex, quote_msg):
+    """Recompute vtpmd's --bind-quote digest (v2 framing).
+
+    SHA256(label || nonce(32) || u16(len guest_id) || guest_id ||
+           u16(len ak_name) || ak_name || sha256(quote.msg)).
+    The length prefixes make the two variable-length fields unambiguous.
+    """
+    nonce = bytes.fromhex(nonce_hex.strip())
+    require(len(nonce) == 32, "--bind-nonce must be 32 bytes")
+    ak_name = bytes.fromhex(ak_name_hex.strip())
+    require(
+        len(ak_name) == 34 and ak_name[:2] == b"\x00\x0b",
+        "--guest-ak-name must be a 34-byte SHA-256 TPM2B_NAME (000b-prefixed)",
+    )
+    guest = guest_id.encode("utf-8")
+    inner = hashlib.sha256(quote_msg).digest()
+    payload = (
+        nonce
+        + struct.pack(">H", len(guest))
+        + guest
+        + struct.pack(">H", len(ak_name))
+        + ak_name
+        + inner
+    )
+    return hashlib.sha256(BIND_LABEL + payload).hexdigest()
 
 
-def eventlog_version(entries):
-    # A verifier pinned from an older commit returns a plain list, which is format 1.
+EVENTLOG_V2_HEADER = "# signet-eventlog-v2"
+
+
+def log_format(entries):
+    """The event log format (1 or 2) of a parsed log. A verifier from before the v2 format
+    returns a plain list, which is format 1."""
     version = getattr(entries, "version", 1)
     require(version in (1, 2), "unsupported event log version")
     return version
 
 
-def canonical_eventlog(entries):
-    """The exact bytes of a log with these entries: v2 logs start with the header line."""
-    header = EVENTLOG_V2_HEADER if eventlog_version(entries) == 2 else ""
+def log_format_args(version):
+    """The flag that pins the pinned verifier's replay format: none for v1 (the verifier of a
+    commit from before the v2 format has no such flag), --log-format 2 for v2."""
+    return [] if version == 1 else ["--log-format", str(version)]
+
+
+def read_log(api, path, identity):
+    """Read an event log in the format the pinned commit's signet-measure writes, never the
+    format the log declares for itself."""
+    expected = identity["log_format"]
+    reader = api["read_eventlog"]
+    if "expect_version" in inspect.signature(reader).parameters:
+        try:
+            entries = reader(path, expected)
+        except api["Malformed"]:
+            # Say so plainly when the log is well formed but declares the wrong format.
+            declared = log_format(reader(path))
+            require(
+                declared == expected,
+                f"event log is format v{declared}, the pinned commit writes v{expected}",
+            )
+            raise
+    else:
+        entries = reader(path)
+    require(
+        log_format(entries) == expected,
+        f"event log is format v{log_format(entries)}, the pinned commit writes v{expected}",
+    )
+    return entries
+
+
+def canonical_event_log(entries):
+    """The only accepted byte form of a parsed log: its header line (v2 only) followed by
+    one '<pcr> <sha256> <path>' line per measurement."""
+    header = EVENTLOG_V2_HEADER + "\n" if log_format(entries) == 2 else ""
     return (
         header + "".join(f"{p} {value.hex()} {path}\n" for p, value, path in entries)
     ).encode("ascii")
 
 
-def log_format_args(entries):
-    """Pins the pinned verifier's replay format to the one the log declares."""
-    version = eventlog_version(entries)
-    return [] if version == 1 else ["--log-format", str(version)]
+def attest_signer(msg):
+    """Return the qualifiedSigner (TPM2B_NAME) of a TPMS_ATTEST quote message."""
+    require(len(msg) >= 8 and struct.unpack(">I", msg[:4])[0] == 0xFF544347,
+            "guest bind quote is not a TPMS_ATTEST")
+    n = struct.unpack(">H", msg[6:8])[0]
+    require(6 + 2 + n <= len(msg), "guest bind quote is truncated")
+    return msg[8:8 + n]
+
+
+def check_pcr_quote(api, message, what):
+    """Parse a TPMS_ATTEST and require the exact PCR quote shape: TPM_ST_ATTEST_QUOTE,
+    one SHA-256 selection of PCRs 8/9/10 as a canonical three-byte bitmap, a 32-byte
+    nonce, and no trailing bytes. Returns (nonce, pcr_digest)."""
+    quoted_nonce, selections, digest = api["parse_attest"](message)
+    require(
+        selections == [(0x000B, [8, 9, 10])] and len(digest) == 32,
+        f"{what} must select exactly SHA-256 PCRs 8/9/10",
+    )
+    require(len(quoted_nonce) == 32, f"{what} nonce must be 32 bytes")
+    signer_size = struct.unpack(">H", message[6:8])[0]
+    offset = 35 + signer_size + len(quoted_nonce)
+    require(
+        message[offset : offset + 4] == b"\x00\x00\x00\x01",
+        f"{what} must contain one PCR selection",
+    )
+    offset += 4
+    require(
+        message[offset : offset + 6] == b"\x00\x0b\x03\x00\x07\x00",
+        f"{what} must use an exact three-byte PCR 8/9/10 bitmap",
+    )
+    offset += 6
+    require(
+        message[offset : offset + 2] == b"\x00\x20" and offset + 2 + 32 == len(message),
+        f"{what} has noncanonical framing or trailing bytes",
+    )
+    return quoted_nonce, digest
 
 
 def regular(path, directory=False):
@@ -369,6 +527,46 @@ def source_pcr9_paths(source, commit, flags):
     return pcr9_paths
 
 
+def source_vtpm_inventory(source, commit, flags):
+    """The guest measurement inventory, read from the pinned commit (never the working copy)."""
+    script = git(
+        source, "show", commit + ":image/build-vtpm-images.sh", flags=flags
+    ).decode("utf-8")
+    rows = [line for line in script.splitlines() if line.startswith("manifest = [(")]
+    require(len(rows) == 1, "build-vtpm-images.sh must define exactly one guest manifest")
+    manifest = ast.literal_eval(rows[0].split(" = ", 1)[1])
+    return [[int(pcr), "/proc/boot/" + name] for pcr, name in manifest]
+
+
+def source_host_chain_inventory(source, commit, flags):
+    """The outer-host measurement inventory, read from the pinned commit."""
+    text = git(
+        source, "show", commit + ":host/vtpm-host-measure.list", flags=flags
+    ).decode("utf-8")
+    entries = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.split()
+        require(
+            len(parts) == 2 and parts[0].isdigit(),
+            "host measure manifest must be '<pcr> <path>' lines",
+        )
+        entries.append([int(parts[0]), parts[1]])
+    require(entries, "host measure manifest is empty")
+    return entries
+
+
+def source_log_format(source, commit, flags):
+    """The event log format the pinned commit's signet-measure writes: 2 when its source
+    writes the v2 header line, otherwise 1."""
+    text = git(
+        source, "show", commit + ":src/measure/signet-measure.c", flags=flags
+    ).decode("utf-8", "replace")
+    return 2 if "# signet-eventlog-v2" in text else 1
+
+
 def source_identity(args, destination, flags, profile):
     require(
         re.fullmatch(r"[0-9a-f]{40}", args.commit) is not None,
@@ -379,7 +577,7 @@ def source_identity(args, destination, flags, profile):
             re.fullmatch(r"[0-9a-f]{64}", pin) is not None,
             "external AK/reference pins must be lowercase SHA-256",
         )
-    if profile == FIRMWARE_PROFILE:
+    if profile == FIRMWARE_PROFILE and args.efi_authenticode_sha256 is not None:
         require(
             re.fullmatch(r"[0-9a-f]{64}", args.efi_authenticode_sha256) is not None,
             "external --efi-authenticode-sha256 pin must be lowercase SHA-256",
@@ -410,9 +608,16 @@ def source_identity(args, destination, flags, profile):
         "commit": resolved,
         "tree": tree,
         "verifier_sha256": sha256(verifier),
+        "log_format": source_log_format(args.source, args.commit, flags),
     }
     if profile in (PROFILE, FIRMWARE_PROFILE):
         identity["pcr9_paths"] = source_pcr9_paths(args.source, args.commit, flags)
+    if profile in (VTPM_PROFILE, TWO_GUEST_PROFILE):
+        identity["vtpm_inventory"] = source_vtpm_inventory(args.source, args.commit, flags)
+    if profile == HOST_CHAIN_PROFILE:
+        identity["host_chain_inventory"] = source_host_chain_inventory(
+            args.source, args.commit, flags
+        )
     return identity
 
 
@@ -485,7 +690,7 @@ def check_phase(root, phase, args, identity, verifier, api):
         "nonce must be 32 bytes encoded as lowercase hex",
     )
     try:
-        entries = api["read_eventlog"](root / "eventlog")
+        entries = read_log(api, root / "eventlog", identity)
         require(
             {p for p, _, _ in entries} == {8, 9, 10}, "event log PCR selection differs"
         )
@@ -497,7 +702,7 @@ def check_phase(root, phase, args, identity, verifier, api):
             all(re.fullmatch(ABSOLUTE_PATH, path) for _, _, path in entries),
             "event paths must be absolute file names",
         )
-        canonical_log = canonical_eventlog(entries)
+        canonical_log = canonical_event_log(entries)
         require(
             read(root / "eventlog").replace(b"\r\n", b"\n") == canonical_log,
             "event log must contain only canonical measurement lines",
@@ -543,7 +748,7 @@ def check_phase(root, phase, args, identity, verifier, api):
             scratch,
             [
                 "reference",
-                *log_format_args(entries),
+                *log_format_args(identity["log_format"]),
                 "--eventlog",
                 "eventlog",
                 "--pcrs",
@@ -556,7 +761,7 @@ def check_phase(root, phase, args, identity, verifier, api):
         replayed = read(scratch / "replayed.pcrs")
         quote = [
             "verify",
-            *log_format_args(entries),
+            *log_format_args(identity["log_format"]),
             "--ak",
             "ak.pem",
             "--nonce-file",
@@ -627,6 +832,9 @@ def check_triplet(root, args, identity, verifier):
         and changes[0][0][1] != changes[0][1][1],
         "baseline tamper must change only the PCR 9 controller measurement",
     )
+    return [
+        {"status": "CHANGED", "pcr": 9, "path": changes[0][0][2]}
+    ]
 
 
 def firmware_check_phase(root, phase, args, identity, verifier, api):
@@ -648,7 +856,7 @@ def firmware_check_phase(root, phase, args, identity, verifier, api):
         "nonce must be 32 bytes encoded as lowercase hex",
     )
     try:
-        entries = api["read_eventlog"](root / "eventlog")
+        entries = read_log(api, root / "eventlog", identity)
         require(
             {p for p, _, _ in entries} == {8, 9, 10},
             "firmware event log PCR selection differs",
@@ -661,7 +869,7 @@ def firmware_check_phase(root, phase, args, identity, verifier, api):
             all(re.fullmatch(ABSOLUTE_PATH, path) for _, _, path in entries),
             "event paths must be absolute file names",
         )
-        canonical_log = canonical_eventlog(entries)
+        canonical_log = canonical_event_log(entries)
         require(
             read(root / "eventlog").replace(b"\r\n", b"\n") == canonical_log,
             "event log must contain only canonical measurement lines",
@@ -709,8 +917,15 @@ def firmware_check_phase(root, phase, args, identity, verifier, api):
     fingerprint = check_gate(
         read(root / "gate.log"), phase, args.key_fingerprint, "firmware-tampered"
     )
-    # PCR 4 is predicted from the pinned Authenticode digest of the release EFI
-    # application; the image itself is never read, copied or required.
+    # PCR 4 is pinned either from the pinned Authenticode digest (published mode) or
+    # directly from the release reference's PCR 4 value (private-EFI mode: the raw
+    # digest stays local and the signed PCR 4 is verified against the pinned
+    # reference). Both modes run the same signature + nonce + replay verification.
+    pcr4_flag = (
+        ["--efi-authenticode", args.efi_authenticode_sha256]
+        if args.efi_authenticode_sha256 is not None
+        else ["--pcr4", read(root / "release.pcrs")[:32].hex()]
+    )
     with tempfile.TemporaryDirectory() as work:
         scratch = Path(work)
         for name in FIRMWARE_INPUTS:
@@ -720,13 +935,12 @@ def firmware_check_phase(root, phase, args, identity, verifier, api):
             scratch,
             [
                 "reference",
-                *log_format_args(entries),
+                *log_format_args(identity["log_format"]),
                 "--eventlog",
                 "eventlog",
                 "--pcrs",
                 "pcrs.bin",
-                "--efi-authenticode",
-                args.efi_authenticode_sha256,
+                *pcr4_flag,
                 "-o",
                 "replayed.pcrs",
             ],
@@ -734,9 +948,8 @@ def firmware_check_phase(root, phase, args, identity, verifier, api):
         )
         quote = [
             "verify",
-            *log_format_args(entries),
-            "--efi-authenticode",
-            args.efi_authenticode_sha256,
+            *log_format_args(identity["log_format"]),
+            *pcr4_flag,
             "--ak",
             "ak.pem",
             "--nonce-file",
@@ -819,12 +1032,23 @@ def firmware_check_triplet(root, args, identity, verifier):
         fingerprints["genuine"] == fingerprints["firmware-restored"],
         "restored controller fingerprint differs from genuine",
     )
+    return [{"status": "CHANGED", "pcr": 4, "path": "release.efi"}]
 
 
-def vtpm_check_phase(root, args, identity, verifier, api):
-    require(sha256(read(root / "ak.pem")) == args.ak_sha256, "AK pin differs")
+def vtpm_check_phase(root, phase, args, identity, verifier, api,
+                     ak_sha256=None, reference_sha256=None,
+                     profile_name=None, phase_name=None):
+    if ak_sha256 is None:
+        ak_sha256 = args.ak_sha256
+    if reference_sha256 is None:
+        reference_sha256 = args.reference_sha256
+    if profile_name is None:
+        profile_name = VTPM_PROFILE
+    if phase_name is None:
+        phase_name = phase
+    require(sha256(read(root / "ak.pem")) == ak_sha256, "AK pin differs")
     require(
-        sha256(read(root / "release.pcrs")) == args.reference_sha256,
+        sha256(read(root / "release.pcrs")) == reference_sha256,
         "host-predicted reference pin differs",
     )
     require(
@@ -838,16 +1062,16 @@ def vtpm_check_phase(root, args, identity, verifier, api):
         "nonce must be 32 bytes encoded as lowercase hex",
     )
     try:
-        entries = api["read_eventlog"](root / "eventlog")
+        entries = read_log(api, root / "eventlog", identity)
         require(
-            [(p, path) for p, _, path in entries] == list(VTPM_INVENTORY),
+            [[p, path] for p, _, path in entries] == identity["vtpm_inventory"],
             "vTPM event inventory differs from the tool-defined guest measurement",
         )
         require(
             all(re.fullmatch(ABSOLUTE_PATH, path) for _, _, path in entries),
             "event paths must be absolute file names",
         )
-        canonical_log = canonical_eventlog(entries)
+        canonical_log = canonical_event_log(entries)
         require(
             read(root / "eventlog").replace(b"\r\n", b"\n") == canonical_log,
             "event log must contain only canonical measurement lines",
@@ -892,7 +1116,7 @@ def vtpm_check_phase(root, args, identity, verifier, api):
             scratch,
             [
                 "reference",
-                *log_format_args(entries),
+                *log_format_args(identity["log_format"]),
                 "--eventlog",
                 "eventlog",
                 "--pcrs",
@@ -903,50 +1127,374 @@ def vtpm_check_phase(root, args, identity, verifier, api):
             0,
         )
         replayed = read(scratch / "replayed.pcrs")
-        require(
-            replayed == read(root / "release.pcrs"),
-            "guest replay differs from the host-predicted reference",
-        )
+        quote = [
+            "verify",
+            *log_format_args(identity["log_format"]),
+            "--require-signet-pcrs",
+            "--ak",
+            "ak.pem",
+            "--nonce-file",
+            "nonce.hex",
+            "--quote",
+            "quote.msg",
+            "--sig",
+            "quote.sig",
+            "--eventlog",
+            "eventlog",
+            "--expected",
+        ]
+        # The quote must be a genuine signed quote of this phase's own replayed
+        # state: signature + nonce + quote-to-log binding all hold (exit 0).
+        if phase == "tampered":
+            require(
+                replayed != read(root / "release.pcrs"),
+                "tampered guest must replay a changed PCR 9 measurement",
+            )
+        else:
+            require(
+                replayed == read(root / "release.pcrs"),
+                "guest replay differs from the host-predicted reference",
+            )
+        local = invoke(verifier, scratch, quote + ["replayed.pcrs"], 0)
         release = invoke(
             verifier,
             scratch,
-            [
-                "verify",
-                *log_format_args(entries),
-                "--require-signet-pcrs",
-                "--ak",
-                "ak.pem",
-                "--nonce-file",
-                "nonce.hex",
-                "--quote",
-                "quote.msg",
-                "--sig",
-                "quote.sig",
-                "--eventlog",
-                "eventlog",
-                "--expected",
-                "release.pcrs",
-            ],
-            0,
+            quote + ["release.pcrs"],
+            1 if phase == "tampered" else 0,
+        )
+    if phase == "tampered":
+        require(
+            "verdict: FAIL, PCR 9 differs from the release reference\n" in release["stderr"],
+            "tampered rejection must be a PCR 9 release mismatch",
         )
     return {
-        "profile": VTPM_PROFILE,
+        "profile": profile_name,
         "source": identity,
-        "phase": "genuine",
+        "phase": phase_name,
         "reference": reference,
+        "verify_local": local,
         "verify_release": release,
     }, entries
 
 
+def _verify_state_checks(root):
+    data = read_json(root / VTPM_STATE_CHECKS_ARTIFACT)
+    require(
+        isinstance(data, list) and len(data) == len(VTPM_STATE_CHECKS),
+        "state_checks must list exactly the Stage 2 state checks",
+    )
+    result = []
+    for index, expected_name in enumerate(VTPM_STATE_CHECKS):
+        entry = data[index]
+        require(
+            isinstance(entry, dict)
+            and entry.get("name") == expected_name
+            and entry.get("verdict") == "PASS"
+            and isinstance(entry.get("detail"), str),
+            f"state check {expected_name} must record a PASS verdict",
+        )
+        result.append(
+            {"name": entry["name"], "verdict": entry["verdict"], "detail": entry["detail"]}
+        )
+    return result
+
+
 def vtpm_check_bundle(root, args, identity, verifier):
     api = runpy.run_path(str(verifier))
-    path = root / "genuine"
-    record, _ = vtpm_check_phase(path, args, identity, verifier, api)
-    recorded = read_json(path / "checks.json")
+    nonces = set()
+    entries_by_phase = {}
+    for phase in VTPM_PHASES:
+        path = root / phase
+        record, entries = vtpm_check_phase(path, phase, args, identity, verifier, api)
+        recorded = read_json(path / "checks.json")
+        require(
+            json.dumps(recorded, sort_keys=True) == json.dumps(record, sort_keys=True),
+            "recorded commands, return codes or output contradict independent rerun",
+        )
+        nonce = read(path / "nonce.hex").strip()
+        require(nonce not in nonces, "phase nonces must be distinct")
+        nonces.add(nonce)
+        entries_by_phase[phase] = entries
+    tampered = entries_by_phase["tampered"]
+    genuine = entries_by_phase["genuine"]
     require(
-        json.dumps(recorded, sort_keys=True) == json.dumps(record, sort_keys=True),
-        "recorded commands, return codes or output contradict independent rerun",
+        genuine == entries_by_phase["restored"],
+        "restored measurements differ from genuine",
     )
+    require(len(genuine) == len(tampered), "tampered event inventory differs")
+    changes = [(a, b) for a, b in zip(genuine, tampered) if a != b]
+    require(
+        len(changes) == 1
+        and changes[0][0][0] == changes[0][1][0] == 9
+        and changes[0][0][2] == changes[0][1][2] == "/proc/boot/signet-measure"
+        and changes[0][0][1] != changes[0][1][1],
+        "vTPM tamper must change only the PCR 9 signet-measure measurement",
+    )
+    state_checks = _verify_state_checks(root)
+    return [{"status": "CHANGED", "pcr": 9, "path": changes[0][0][2]}], state_checks
+
+
+def host_chain_check_phase(root, phase, args, identity, verifier, api):
+    require(sha256(read(root / "ak.pem")) == args.ak_sha256, "host AK pin differs")
+    require(
+        sha256(read(root / "release.pcrs")) == args.reference_sha256,
+        "host reference pin differs",
+    )
+    require(
+        re.fullmatch(PUBLIC_PEM, read(root / "ak.pem")),
+        "host AK must contain only a public PEM key",
+    )
+    for name in ("pcrs.bin", "release.pcrs"):
+        require(len(read(root / name)) == 96, "host chain requires exactly PCRs 8/9/10")
+    require(
+        re.fullmatch(rb"[0-9a-f]{64}(?:\r?\n)?", read(root / "nonce.hex")),
+        "host bind digest must be 32 bytes encoded as lowercase hex",
+    )
+    try:
+        entries = read_log(api, root / "eventlog", identity)
+        require(
+            [[p, path] for p, _, path in entries] == identity["host_chain_inventory"],
+            "host chain event inventory differs from the tool-defined host measurement",
+        )
+        require(
+            all(re.fullmatch(ABSOLUTE_PATH, path) for _, _, path in entries),
+            "host event paths must be absolute file names",
+        )
+        canonical_log = canonical_event_log(entries)
+        require(
+            read(root / "eventlog").replace(b"\r\n", b"\n") == canonical_log,
+            "host event log must contain only canonical measurement lines",
+        )
+        message = read(root / "quote.msg")
+        quoted_bind, selections, digest = api["parse_attest"](message)
+        require(
+            selections == [(0x000B, [8, 9, 10])] and len(digest) == 32,
+            "host quote must select exactly SHA-256 PCRs 8/9/10",
+        )
+        signer_size = struct.unpack(">H", message[6:8])[0]
+        offset = 35 + signer_size + len(quoted_bind)
+        require(
+            message[offset : offset + 4] == b"\x00\x00\x00\x01",
+            "host quote must contain one PCR selection",
+        )
+        offset += 4
+        require(
+            message[offset : offset + 6] == b"\x00\x0b\x03\x00\x07\x00",
+            "host quote must use an exact three-byte PCR 8/9/10 bitmap",
+        )
+        offset += 6
+        require(
+            message[offset : offset + 2] == b"\x00\x20"
+            and offset + 2 + 32 == len(message),
+            "host quote has noncanonical framing or trailing bytes",
+        )
+    except (api["Malformed"], UnicodeError) as e:
+        raise EvidenceError("malformed host event log or quote") from e
+    signature = read(root / "quote.sig")
+    require(
+        len(signature) >= 6
+        and len(signature) == 6 + struct.unpack(">H", signature[4:6])[0],
+        "host signature has truncated or trailing bytes",
+    )
+    with tempfile.TemporaryDirectory() as work:
+        scratch = Path(work)
+        for name in HOST_CHAIN_INPUTS:
+            (scratch / name).write_bytes(read(root / name))
+        reference = invoke(
+            verifier,
+            scratch,
+            [
+                "reference",
+                *log_format_args(identity["log_format"]),
+                "--eventlog",
+                "eventlog",
+                "--pcrs",
+                "pcrs.bin",
+                "-o",
+                "replayed.pcrs",
+            ],
+            0,
+        )
+        replayed = read(scratch / "replayed.pcrs")
+        quote = [
+            "verify",
+            *log_format_args(identity["log_format"]),
+            "--require-signet-pcrs",
+            "--ak",
+            "ak.pem",
+            "--nonce-file",
+            "nonce.hex",
+            "--quote",
+            "quote.msg",
+            "--sig",
+            "quote.sig",
+            "--eventlog",
+            "eventlog",
+            "--expected",
+        ]
+        # The quote must be a genuine signed quote of this phase's own replayed
+        # state: signature + nonce + quote-to-log binding all hold (exit 0).
+        if phase == "tampered":
+            require(
+                replayed != read(root / "release.pcrs"),
+                "tampered host must replay a changed measurement",
+            )
+        else:
+            require(
+                replayed == read(root / "release.pcrs"),
+                "host replay differs from the host reference",
+            )
+        local = invoke(verifier, scratch, quote + ["replayed.pcrs"], 0)
+        release = invoke(
+            verifier,
+            scratch,
+            quote + ["release.pcrs"],
+            1 if phase == "tampered" else 0,
+        )
+    if phase == "tampered":
+        require(
+            "verdict: FAIL, PCR 8 differs from the release reference\n" in release["stderr"],
+            "tampered host rejection must be a PCR 8 release mismatch",
+        )
+    return {
+        "profile": HOST_CHAIN_PROFILE,
+        "source": identity,
+        "phase": phase,
+        "reference": reference,
+        "verify_local": local,
+        "verify_release": release,
+    }, entries, quoted_bind
+
+
+def host_chain_check_bundle(root, args, identity, verifier):
+    api = runpy.run_path(str(verifier))
+    binds = {}
+    nonces = {}
+    entries_by_phase = {}
+    for phase in HOST_CHAIN_PHASES:
+        path = root / phase
+        nonces[phase] = args.bind_nonce if phase == "genuine" else args.tampered_bind_nonce
+        record, entries, quoted_bind = host_chain_check_phase(
+            path, phase, args, identity, verifier, api
+        )
+        recorded = read_json(path / "checks.json")
+        require(
+            json.dumps(recorded, sort_keys=True) == json.dumps(record, sort_keys=True),
+            "recorded host commands, return codes or output contradict independent rerun",
+        )
+        binds[phase] = quoted_bind
+        entries_by_phase[phase] = entries
+    # The guest quote the host quotes bind to must be a genuine signed quote from
+    # the enrolled guest AK, and its qualifiedSigner must be the pinned AK name.
+    guest_quote = read(root / HOST_CHAIN_BIND_ARTIFACT)
+    require(
+        sha256(read(root / HOST_CHAIN_BIND_AK)) == args.guest_ak_sha256,
+        "guest bind AK differs from the pinned guest AK",
+    )
+    require(
+        re.fullmatch(PUBLIC_PEM, read(root / HOST_CHAIN_BIND_AK)),
+        "guest bind AK must contain only a public PEM key",
+    )
+    guest_signer = attest_signer(guest_quote)
+    require(
+        guest_signer.hex() == args.guest_ak_name,
+        "host chain binds to a different guest AK (qualifiedSigner differs from --guest-ak-name)",
+    )
+    try:
+        _, guest_digest = check_pcr_quote(api, guest_quote, "guest bind quote")
+    except (api["Malformed"], UnicodeError, struct.error) as e:
+        raise EvidenceError("guest bind quote is not a well-formed PCR quote") from e
+    # The quote must be of the genuine guest state: the pinned guest reference (the guest's
+    # release PCR 8/9/10 values) must hash to the quote's pcrDigest.
+    guest_reference = read(root / HOST_CHAIN_BIND_REFERENCE)
+    require(
+        sha256(guest_reference) == args.guest_reference_sha256,
+        "guest bind reference differs from the pinned guest reference",
+    )
+    require(len(guest_reference) == 96, "guest bind reference must be PCRs 8/9/10")
+    require(
+        hashlib.sha256(guest_reference).digest() == guest_digest,
+        "guest bind quote is not a quote of the genuine guest state (pcrDigest differs)",
+    )
+    signal_errors = api.get("SIGNATURE_ERRORS", ())
+    try:
+        api["verify_signature"](
+            root / HOST_CHAIN_BIND_AK,
+            read(root / HOST_CHAIN_BIND_SIG),
+            guest_quote,
+            root / HOST_CHAIN_BIND_ARTIFACT,
+            root / HOST_CHAIN_BIND_SIG,
+        )
+    except api["Malformed"]:
+        raise EvidenceError("guest bind quote signature does not verify")
+    except Exception as e:
+        if signal_errors and isinstance(e, signal_errors):
+            raise EvidenceError("guest bind quote signature does not verify")
+        raise
+    # Each phase binds the same guest quote under its own fresh nonce.
+    require(
+        nonces["genuine"] != nonces["tampered"],
+        "host quotes must use distinct bind nonces",
+    )
+    for phase in HOST_CHAIN_PHASES:
+        recomputed = compute_bind_digest(
+            nonces[phase], args.guest_id, args.guest_ak_name, guest_quote
+        )
+        require(
+            binds[phase].hex() == recomputed,
+            f"{phase} host quote qualifyingData differs from the recomputed bind digest",
+        )
+    genuine = entries_by_phase["genuine"]
+    tampered = entries_by_phase["tampered"]
+    require(len(genuine) == len(tampered), "tampered host inventory differs")
+    changes = [(a, b) for a, b in zip(genuine, tampered) if a != b]
+    require(
+        len(changes) == 1
+        and changes[0][0][0] == changes[0][1][0] == 8
+        and changes[0][0][2] == changes[0][1][2] == "/data/vdev-tpm-tis.so"
+        and changes[0][0][1] != changes[0][1][1],
+        "host tamper must change only the PCR 8 vdev-tpm-tis.so measurement",
+    )
+    return [{"status": "CHANGED", "pcr": 8, "path": changes[0][0][2]}], []
+
+
+def two_guest_check_bundle(root, args, identity, verifier):
+    api = runpy.run_path(str(verifier))
+    aks = {}
+    nonces = {}
+    refs = {}
+    for guest in TWO_GUEST_PHASES:
+        path = root / guest
+        if guest == "guest-a":
+            ak_arg = reference_arg = None
+        else:
+            ak_arg = args.guest_b_ak_sha256
+            reference_arg = args.guest_b_reference_sha256
+        record, _ = vtpm_check_phase(
+            path, "genuine", args, identity, verifier, api, ak_arg, reference_arg,
+            profile_name=TWO_GUEST_PROFILE, phase_name=guest,
+        )
+        recorded = read_json(path / "checks.json")
+        require(
+            json.dumps(recorded, sort_keys=True) == json.dumps(record, sort_keys=True),
+            "recorded guest commands, return codes or output contradict independent rerun",
+        )
+        aks[guest] = sha256(read(path / "ak.pem"))
+        nonces[guest] = read(path / "nonce.hex").strip()
+        refs[guest] = sha256(read(path / "release.pcrs"))
+    require(
+        aks["guest-a"] != aks["guest-b"],
+        "two guests must use distinct attestation keys",
+    )
+    require(
+        nonces["guest-a"] != nonces["guest-b"],
+        "two guests must use distinct nonces",
+    )
+    require(
+        refs["guest-a"] != refs["guest-b"],
+        "two guests must measure distinct references",
+    )
+    return [], []
 
 
 def bundle_files(profile=PROFILE, phases=None, artifacts=None):
@@ -956,14 +1504,28 @@ def bundle_files(profile=PROFILE, phases=None, artifacts=None):
 
 
 def _profile_files(profile):
-    return bundle_files(profile, PROFILE_PHASES[profile], PROFILE_ARTIFACTS[profile])
+    files = bundle_files(profile, PROFILE_PHASES[profile], PROFILE_ARTIFACTS[profile])
+    if profile == VTPM_PROFILE:
+        files.add(VTPM_STATE_CHECKS_ARTIFACT)
+    if profile == HOST_CHAIN_PROFILE:
+        files.add(HOST_CHAIN_BIND_ARTIFACT)
+        files.add(HOST_CHAIN_BIND_SIG)
+        files.add(HOST_CHAIN_BIND_AK)
+        files.add(HOST_CHAIN_BIND_REFERENCE)
+    return files
 
 
 def _profile_directories(profile):
     return set(PROFILE_PHASES[profile])
 
 
-def _recorded_observation_note(evidence_class, has_gate):
+def _recorded_observation_note(evidence_class, has_gate, has_state_checks=False):
+    if has_state_checks:
+        return (
+            "synthetic state checks are unauthenticated"
+            if evidence_class == "synthetic"
+            else "recorded-local state checks are unauthenticated"
+        )
     if not has_gate:
         return "no gate observations are recorded"
     return (
@@ -992,6 +1554,16 @@ def _manifest_record(args, profile, identity, files, staged):
         manifest["efi_authenticode_sha256"] = args.efi_authenticode_sha256
     if PROFILE_GATE[profile]:
         manifest["key_fingerprint"] = args.key_fingerprint
+    if profile == HOST_CHAIN_PROFILE:
+        manifest["bind_nonce"] = args.bind_nonce
+        manifest["tampered_bind_nonce"] = args.tampered_bind_nonce
+        manifest["guest_id"] = args.guest_id
+        manifest["guest_ak_name"] = args.guest_ak_name
+        manifest["guest_ak_sha256"] = args.guest_ak_sha256
+        manifest["guest_reference_sha256"] = args.guest_reference_sha256
+    if profile == TWO_GUEST_PROFILE:
+        manifest["guest_b_ak_sha256"] = args.guest_b_ak_sha256
+        manifest["guest_b_reference_sha256"] = args.guest_b_reference_sha256
     return manifest
 
 
@@ -1022,6 +1594,22 @@ def verify_bundle(root, args, identity, verifier, profile):
             manifest["efi_authenticode_sha256"] == args.efi_authenticode_sha256,
             "manifest EFI pin differs from external pin",
         )
+    if profile == HOST_CHAIN_PROFILE:
+        require(
+            manifest["bind_nonce"] == args.bind_nonce
+            and manifest["tampered_bind_nonce"] == args.tampered_bind_nonce
+            and manifest["guest_id"] == args.guest_id
+            and manifest["guest_ak_name"] == args.guest_ak_name
+            and manifest["guest_ak_sha256"] == args.guest_ak_sha256
+            and manifest["guest_reference_sha256"] == args.guest_reference_sha256,
+            "manifest host-chain bind pin differs from external pin",
+        )
+    if profile == TWO_GUEST_PROFILE:
+        require(
+            manifest["guest_b_ak_sha256"] == args.guest_b_ak_sha256
+            and manifest["guest_b_reference_sha256"] == args.guest_b_reference_sha256,
+            "manifest guest-b pin differs from external pin",
+        )
     if PROFILE_GATE[profile]:
         require(
             manifest["key_fingerprint"] == args.key_fingerprint,
@@ -1046,13 +1634,22 @@ def verify_bundle(root, args, identity, verifier, profile):
                 "artifact integrity differs: " + name,
             )
             (snapshot / name).write_bytes(data)
+        state_checks = []
         if profile == PROFILE:
-            check_triplet(snapshot, args, identity, verifier)
+            tamper_diffs = check_triplet(snapshot, args, identity, verifier)
         elif profile == FIRMWARE_PROFILE:
-            firmware_check_triplet(snapshot, args, identity, verifier)
+            tamper_diffs = firmware_check_triplet(snapshot, args, identity, verifier)
+        elif profile == VTPM_PROFILE:
+            tamper_diffs, state_checks = vtpm_check_bundle(snapshot, args, identity, verifier)
+        elif profile == HOST_CHAIN_PROFILE:
+            tamper_diffs, state_checks = host_chain_check_bundle(
+                snapshot, args, identity, verifier
+            )
         else:
-            vtpm_check_bundle(snapshot, args, identity, verifier)
-    return manifest["evidence_class"]
+            tamper_diffs, state_checks = two_guest_check_bundle(
+                snapshot, args, identity, verifier
+            )
+    return manifest["evidence_class"], tamper_diffs, state_checks
 
 
 def publish(staged, output):
@@ -1115,6 +1712,91 @@ def publish(staged, output):
         raise
 
 
+REPORT_SCHEMA = "signet-report-v1"
+
+
+def _report_phases(profile, tamper_diffs):
+    pcrs = [8, 9, 10] if profile != FIRMWARE_PROFILE else [4, 8, 9, 10]
+    if profile == PROFILE:
+        phases_def = (
+            ("genuine", "baseline", "PASS", [], "OPEN"),
+            ("tampered", "baseline", "FAIL", tamper_diffs, "CLOSED"),
+            ("restored", "baseline", "PASS", [], "OPEN"),
+        )
+    elif profile == FIRMWARE_PROFILE:
+        phases_def = (
+            ("genuine", "firmware", "PASS", [], "OPEN"),
+            ("firmware-tampered", "firmware", "FAIL", tamper_diffs, "CLOSED"),
+            ("firmware-restored", "firmware", "PASS", [], "OPEN"),
+        )
+    elif profile == HOST_CHAIN_PROFILE:
+        phases_def = (
+            ("genuine", "host", "PASS", [], "NA"),
+            ("tampered", "host", "FAIL", tamper_diffs, "NA"),
+        )
+    elif profile == TWO_GUEST_PROFILE:
+        phases_def = (
+            ("guest-a", "guest", "PASS", [], "NA"),
+            ("guest-b", "guest", "PASS", [], "NA"),
+        )
+    else:
+        phases_def = (
+            ("genuine", "guest-a", "PASS", [], "NA"),
+            ("tampered", "guest-a", "FAIL", tamper_diffs, "NA"),
+            ("restored", "guest-a", "PASS", [], "NA"),
+        )
+    return [
+        {
+            "name": name,
+            "role": role,
+            "verdict": verdict,
+            "pcrs": pcrs,
+            "file_diffs": diffs,
+            "gate": gate,
+        }
+        for name, role, verdict, diffs, gate in phases_def
+    ]
+
+
+def report_document(args, profile, evidence_class, tamper_diffs, state_checks=()):
+    return {
+        "schema": REPORT_SCHEMA,
+        "commit": args.commit,
+        "evidence_level": args.evidence_level,
+        "profiles": [
+            {
+                "profile": profile,
+                "verdict": "PASS",
+                "evidence_class": evidence_class,
+                "phases": _report_phases(profile, tamper_diffs),
+                "state_checks": list(state_checks),
+            }
+        ],
+    }
+
+
+def _write_report_text(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def write_report(args, profile, evidence_class, tamper_diffs, state_checks=()):
+    document = report_document(args, profile, evidence_class, tamper_diffs, state_checks)
+    _write_report_text(
+        args.json, json.dumps(document, indent=2, sort_keys=True) + "\n"
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1149,6 +1831,15 @@ def main():
         required=True,
         help="profile the caller expects; the bundle's manifest must match it",
     )
+    verify.add_argument(
+        "--json", type=Path, help="write a signet-report-v1 JSON summary here"
+    )
+    verify.add_argument(
+        "--evidence-level",
+        choices=("L1", "L2", "L3"),
+        default="L1",
+        help="which evidence stage this bundle represents (single guest, host chain, two guests)",
+    )
     for command in (capture, pack, verify):
         command.add_argument(
             "--source", required=True, type=Path, help="trusted local Git repository"
@@ -1173,19 +1864,106 @@ def main():
             "--key-fingerprint",
             help="externally recorded sealed-key fingerprint (gate profiles)",
         )
+        command.add_argument(
+            "--bind-nonce",
+            help="host-chain: the host nonce inside the genuine bind digest (64 lowercase hex)",
+        )
+        command.add_argument(
+            "--tampered-bind-nonce",
+            help="host-chain: the tampered-phase host nonce inside its bind digest (64 lowercase hex)",
+        )
+        command.add_argument(
+            "--guest-id",
+            help="host-chain: the guest id bound into the host quote",
+        )
+        command.add_argument(
+            "--guest-ak-name",
+            help="host-chain: the guest AK name bound into the host quote (hex)",
+        )
+        command.add_argument(
+            "--guest-ak-sha256",
+            help="host-chain: the guest's public AK file hash (the key enrolled at provisioning)",
+        )
+        command.add_argument(
+            "--guest-reference-sha256",
+            help="host-chain: hash of the guest's genuine release PCR file (96 bytes, PCRs 8/9/10)",
+        )
+        command.add_argument(
+            "--guest-b-ak-sha256",
+            help="two-guest: the guest-b public AK file hash",
+        )
+        command.add_argument(
+            "--guest-b-reference-sha256",
+            help="two-guest: the guest-b release PCR file hash",
+        )
     args = parser.parse_args()
 
     profile = args.profile
-    efi_required = profile == FIRMWARE_PROFILE
-    if efi_required != (args.efi_authenticode_sha256 is not None):
+    if profile != FIRMWARE_PROFILE and args.efi_authenticode_sha256 is not None:
         parser.error(
-            "--efi-authenticode-sha256 is required for, and only valid for, "
-            "the firmware profile"
+            "--efi-authenticode-sha256 is only valid for the firmware profile"
         )
     if PROFILE_GATE[profile] != (args.key_fingerprint is not None):
         parser.error(
             "--key-fingerprint is required for, and only valid for, the gate profiles"
         )
+    host_chain = profile == HOST_CHAIN_PROFILE
+    bind_pins = (
+        args.bind_nonce,
+        args.tampered_bind_nonce,
+        args.guest_id,
+        args.guest_ak_name,
+        args.guest_ak_sha256,
+        args.guest_reference_sha256,
+    )
+    if host_chain:
+        bind_ok = all(pin is not None for pin in bind_pins)
+    else:
+        bind_ok = all(pin is None for pin in bind_pins)
+    if not bind_ok:
+        parser.error(
+            "--bind-nonce, --tampered-bind-nonce, --guest-id, --guest-ak-name and "
+            "--guest-ak-sha256 and --guest-reference-sha256 are required for, and only valid "
+            "for, the host-chain profile"
+        )
+    if host_chain:
+        for pin_name in ("bind_nonce", "tampered_bind_nonce"):
+            if not re.fullmatch(r"[0-9a-f]{64}", getattr(args, pin_name)):
+                parser.error(f"--{pin_name.replace('_', '-')} must be exactly 64 lowercase hex characters (32 bytes)")
+        if not re.fullmatch(r"[a-z0-9-]{1,64}", args.guest_id):
+            parser.error("--guest-id must be a lowercase hostname-style id")
+        if not re.fullmatch(r"[0-9a-f]{64}", args.guest_ak_sha256):
+            parser.error("--guest-ak-sha256 must be exactly 64 lowercase hex characters")
+        if not re.fullmatch(r"[0-9a-f]{64}", args.guest_reference_sha256):
+            parser.error("--guest-reference-sha256 must be exactly 64 lowercase hex characters")
+        # The host and the guest are different machines: one key or one reference cannot
+        # stand for both.
+        if args.ak_sha256 == args.guest_ak_sha256:
+            parser.error("the host AK pin and the guest AK pin must differ")
+        if args.reference_sha256 == args.guest_reference_sha256:
+            parser.error("the host reference pin and the guest reference pin must differ")
+        if not re.fullmatch(r"000b[0-9a-f]{64}", args.guest_ak_name):
+            parser.error(
+                "--guest-ak-name must be a 34-byte SHA-256 TPM2B_NAME as lowercase "
+                "hex (000b prefix + 32-byte digest)"
+            )
+    two_guest = profile == TWO_GUEST_PROFILE
+    guest_b_pins = (args.guest_b_ak_sha256, args.guest_b_reference_sha256)
+    if two_guest:
+        guest_b_ok = all(pin is not None for pin in guest_b_pins)
+    else:
+        guest_b_ok = all(pin is None for pin in guest_b_pins)
+    if not guest_b_ok:
+        parser.error(
+            "--guest-b-ak-sha256 and --guest-b-reference-sha256 are required for, and "
+            "only valid for, the two-guest profile"
+        )
+    if two_guest:
+        for pin_name in ("guest_b_ak_sha256", "guest_b_reference_sha256"):
+            if not re.fullmatch(r"[0-9a-f]{64}", getattr(args, pin_name)):
+                parser.error(
+                    f"--{pin_name.replace('_', '-')} must be exactly 64 lowercase hex characters"
+                )
     if args.command != "verify":
         if args.command == "capture" and args.phase not in PROFILE_PHASES[profile]:
             parser.error(
@@ -1214,14 +1992,20 @@ def main():
                     "bundle profile differs from --profile",
                 )
                 identity = source_identity(args, verifier, flags, profile)
-                evidence_class = verify_bundle(
+                evidence_class, tamper_diffs, state_checks = verify_bundle(
                     args.bundle, args, identity, verifier, profile
                 )
-                note = _recorded_observation_note(evidence_class, PROFILE_GATE[profile])
+                if args.json is not None:
+                    write_report(args, profile, evidence_class, tamper_diffs, state_checks)
+                note = _recorded_observation_note(
+                    evidence_class, PROFILE_GATE[profile], profile == VTPM_PROFILE
+                )
                 label = {
                     PROFILE: "baseline",
                     FIRMWARE_PROFILE: "firmware-root",
                     VTPM_PROFILE: "vtpm",
+                    HOST_CHAIN_PROFILE: "vtpm-host-chain",
+                    TWO_GUEST_PROFILE: "two-guest",
                 }[profile]
                 print(
                     f"PASS: offline {label} checks; unsigned operator-declared "
@@ -1251,8 +2035,22 @@ def main():
                     record, _, _ = firmware_check_phase(
                         staged, args.phase, args, identity, verifier, api
                     )
+                elif profile == VTPM_PROFILE:
+                    record, _ = vtpm_check_phase(staged, args.phase, args, identity, verifier, api)
+                elif profile == HOST_CHAIN_PROFILE:
+                    record, _, _ = host_chain_check_phase(
+                        staged, args.phase, args, identity, verifier, api
+                    )
                 else:
-                    record, _ = vtpm_check_phase(staged, args, identity, verifier, api)
+                    ak_arg = reference_arg = None
+                    if args.phase == "guest-b":
+                        ak_arg = args.guest_b_ak_sha256
+                        reference_arg = args.guest_b_reference_sha256
+                    record, _ = vtpm_check_phase(
+                        staged, "genuine", args, identity, verifier, api,
+                        ak_arg, reference_arg,
+                        profile_name=TWO_GUEST_PROFILE, phase_name=args.phase,
+                    )
                 write_json(staged / "checks.json", record)
             else:
                 files = _profile_files(profile)

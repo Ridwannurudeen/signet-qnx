@@ -513,6 +513,80 @@ static int test_provision_signal(char **argv) {
     return 0;
 }
 
+static void test_pcr_policy_parsing(void) {
+    assert(parse_pcr_list("8,9,10") == 0 && host_pcr_count == 3);
+    assert(host_pcr_policy[0] == 8 && host_pcr_policy[1] == 9 && host_pcr_policy[2] == 10);
+    TPML_PCR_SELECTION pcrs;
+    fill_pcr_selection(&pcrs);
+    assert(pcrs.count == 1 && pcrs.pcrSelections[0].hash == TPM2_ALG_SHA256);
+    assert(pcrs.pcrSelections[0].sizeofSelect == 3);
+    assert(pcrs.pcrSelections[0].pcrSelect[1] == 0x07);  /* PCRs 8, 9, 10 */
+    assert(pcrs.pcrSelections[0].pcrSelect[0] == 0 && pcrs.pcrSelections[0].pcrSelect[2] == 0);
+    assert(parse_pcr_list("24") == -1);    /* PCR does not exist */
+    assert(parse_pcr_list("abc") == -1);   /* not a number */
+    assert(parse_pcr_list("") == -1);      /* empty */
+    assert(parse_pcr_list("8,") == -1);    /* trailing comma */
+    assert(parse_pcr_list("8,,9") == -1);  /* empty element */
+    host_pcr_count = 0;
+}
+
+#define NAME_A "000b1111111111111111111111111111111111111111111111111111111111111111"
+#define NONCE_0 "0000000000000000000000000000000000000000000000000000000000000000"
+#define NONCE_F "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+
+static void hex_digest(const uint8_t digest[32], char hex[65]) {
+    for (int i = 0; i < 32; i++) {
+        assert(snprintf(hex + 2 * i, 3, "%02x", digest[i]) == 2);
+    }
+}
+
+static void test_bind_digest(void) {
+    char directory[] = "/tmp/signet-bind-test-XXXXXX";
+    assert(mkdtemp(directory) != NULL);
+    char quote[PATH_MAX];
+    assert(snprintf(quote, sizeof(quote), "%s/quote.msg", directory) > 0);
+    assert(write_file(quote, (const uint8_t *)"quote", 5) == 0);
+    uint8_t digest[32];
+    char hex[65];
+    assert(compute_bind_digest(NONCE_0, "guest-a", NAME_A, quote, digest) == 0);
+    /* The same vector the evidence verifier computes (host/verify_evidence.py). */
+    static const char expected[] = "d893e6122a80cf4b76a23f7e1516f3c6ea3303c1502bd912e01de70272907efe";
+    hex_digest(digest, hex);
+    assert(strcmp(hex, expected) == 0);
+    /* A different nonce must change the binding digest. */
+    uint8_t other[32];
+    assert(compute_bind_digest(NONCE_F, "guest-a", NAME_A, quote, other) == 0);
+    hex_digest(other, hex);
+    assert(strcmp(hex, "9ebe6e0af82c1dc917460d155fb15e0f17b3a891098157dc087e05ad859ba221") == 0);
+    assert(memcmp(digest, other, 32) != 0);
+    /* Moving a byte from the guest id into the name field changes the digest (the
+     * lengths are part of the hashed bytes), and the shifted name is not accepted. */
+    assert(compute_bind_digest(NONCE_0, "guest-", NAME_A, quote, other) == 0);
+    hex_digest(other, hex);
+    assert(strcmp(hex, "3b9512258c15849df1210e657b36a4f39f894879982fef0346993ac0489e96b8") == 0);
+    assert(memcmp(digest, other, 32) != 0);
+    assert(compute_bind_digest(NONCE_0, "guest-", "61" NAME_A, quote, other) == -1);
+    /* A name that is not a 34-byte SHA-256 TPM name is rejected: short, long, wrong
+     * algorithm prefix, not hex. */
+    assert(compute_bind_digest(NONCE_0, "guest-a",
+        "1111111111111111111111111111111111111111111111111111111111111111", quote, other) == -1);
+    assert(compute_bind_digest(NONCE_0, "guest-a", NAME_A "11", quote, other) == -1);
+    assert(compute_bind_digest(NONCE_0, "guest-a",
+        "0004" "1111111111111111111111111111111111111111111111111111111111111111", quote, other) == -1);
+    assert(compute_bind_digest(NONCE_0, "guest-a", "000bzz", quote, other) == -1);
+    /* The nonce is exactly 32 bytes. */
+    assert(compute_bind_digest("00", "guest-a", NAME_A, quote, other) == -1);
+    assert(compute_bind_digest(NONCE_0 "00", "guest-a", NAME_A, quote, other) == -1);
+    /* An invalid guest id must be rejected. */
+    assert(compute_bind_digest(NONCE_0, "bad guest", NAME_A, quote, other) == -1);
+    assert(compute_bind_digest(NONCE_0, "Guest-A", NAME_A, quote, other) == -1);
+    assert(compute_bind_digest(NONCE_0, "", NAME_A, quote, other) == -1);
+    /* A missing quote file is an error, not a digest of nothing. */
+    assert(compute_bind_digest(NONCE_0, "guest-a", NAME_A, "/nonexistent/quote", other) == -1);
+    assert(unlink(quote) == 0);
+    assert(rmdir(directory) == 0);
+}
+
 int main(int argc, char **argv) {
     if (argc == 7 && strcmp(argv[1], "--provision-signal") == 0) {
         return test_provision_signal(argv);
@@ -527,6 +601,8 @@ int main(int argc, char **argv) {
     test_sync_eintr();
     test_commit_signal();
     test_commit_failure();
+    test_pcr_policy_parsing();
+    test_bind_digest();
     puts("vtpmd state authentication, freshness, framing, shutdown and random failure checks passed");
     return 0;
 }

@@ -9,8 +9,13 @@
 #include <unistd.h>
 
 #define TPM_HEADER_LEN 10
-#define COMMAND_TIMEOUT_MS 110000
+/* The guest devc-tpm driver waits up to TPM_COMMAND_TIMEOUT_MS (25000 ms) for a
+ * reply; keep the backend bound just above it so a wedged backend is not charged
+ * to an abandoned guest command. */
+#define COMMAND_TIMEOUT_MS 30000
 #define CONNECT_TIMEOUT_MS 5000
+
+_Static_assert(COMMAND_TIMEOUT_MS == 30000, "COMMAND_TIMEOUT_MS must be 30000");
 
 int tpm_backend_configure(struct tpm_backend *backend, const char *text) {
     struct tpm_backend parsed = {.fd = -1};

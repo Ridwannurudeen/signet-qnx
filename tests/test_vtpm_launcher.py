@@ -2141,6 +2141,42 @@ class VtpmLauncherTests(unittest.TestCase):
         self.assert_exited(fd)
         self.assertFalse(list(work.glob("tpm.*/swtpm.pid")))
 
+    def test_demo_cleanup_propagates_trial_failure_through_failing_teardown(self):
+        # demo-vtpm.sh's EXIT trap must keep the trial's non-zero status
+        # even when the supervisor teardown steps (cp/printf/wait) also fail, and
+        # must still surface a failure when teardown breaks an otherwise clean run.
+        source = (REPO / "host/demo-vtpm.sh").read_text()
+        body = source.split("cleanup() {", 1)[1].split("\n}\ntrap cleanup EXIT", 1)[0]
+        for failing_status in ("5", "7", "42"):
+            with self.subTest(status=failing_status):
+                script = "cleanup() {" + body + "\n}\n"
+                script += (
+                    "backend_supervisor=1\nqemu_supervisor=1\nSTAGE2=1\n"
+                    "backend_input=3\nqemu_input=4\n"
+                    "SIGNET_VM=/tmp\nSIGNET_WORK=/tmp\n"
+                    "cp() { return 1; }\n"
+                    "printf() { return 1; }\n"
+                    "wait() { return 9; }\n"
+                    "trap cleanup EXIT\n"
+                    "exit " + failing_status + "\n"
+                )
+                result = subprocess.run(["bash", "-c", script], capture_output=True)
+                self.assertEqual(result.returncode, int(failing_status), result.stderr.decode())
+        # A clean run (status 0) whose teardown fails must become a non-zero exit.
+        script = "cleanup() {" + body + "\n}\n"
+        script += (
+            "backend_supervisor=\nqemu_supervisor=1\nSTAGE2=0\n"
+            "qemu_input=4\n"
+            "SIGNET_VM=/tmp\nSIGNET_WORK=/tmp\n"
+            "cp() { return 1; }\n"
+            "printf() { return 1; }\n"
+            "wait() { return 9; }\n"
+            "trap cleanup EXIT\n"
+            "exit 0\n"
+        )
+        result = subprocess.run(["bash", "-c", script], capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

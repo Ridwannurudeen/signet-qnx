@@ -114,8 +114,11 @@ Provisioning refuses an existing NV index. Keep the sealed `host-key.bin`,
 the encrypted `permanent.bin` bundle and the corresponding host TPM NV index
 together. Removing a state file does not create a replacement TPM.
 
-The state key is sealed and unsealed using a salted HMAC session with AES-CFB
-parameter encryption. The AES-GCM bundle binds the guest ID, format and host TPM
+The state key is sealed and unsealed using a salted session with AES-CFB
+parameter encryption, whether the session is a salted HMAC session or a PCR
+policy session (`--host-pcr-policy`): by design the unsealed key does not cross the
+host TPM transport in plaintext. The tests check the policy session by behaviour (unseal
+succeeds, and is refused after a host PCR extend); no test inspects the transport bytes. The AES-GCM bundle binds the guest ID, format and host TPM
 NV epoch as associated data. A save advances the host NV counter before writing
 the replacement bundle. An older bundle of the same guest fails validation;
 an interrupted save can leave the guest unavailable and requires recovery by
@@ -132,10 +135,15 @@ control, and the restored newest state must restart and stop successfully.
 Stage 1 uses a software TPM outside the QNX host over an unencrypted socket.
 Stage 2 runs libtpms inside the QNX host; its host TPM is also a software TPM
 outside the host, attached through QEMU's TIS device. The host, TPM hierarchy
-administration and backend are trusted. The host seal has no PCR policy and
-uses empty owner authorization. An administrator able to clear the host TPM or
-undefine its NV index is outside the rollback boundary. The outer host does not
-run a measured boot chain in this demonstration.
+administration and backend are trusted. The host seal has no PCR policy by
+default and uses empty owner authorization; the host-chain run passes
+`--host-pcr-policy 8,9,10` so the state key additionally seals to the host's own
+measured files. An administrator able to clear the host TPM or
+undefine its NV index is outside the rollback boundary. The two-guest run does
+not apply the host PCR policy. The vdev cannot signal a guest reset, so the trial
+restarts `vtpmd` before each guest boot. A `commandCancel` aborts the guest's
+wait and the socket, while a command already delivered to `vtpmd` runs to
+completion; an in-flight state-mutating command can still commit.
 
 Physical TPM transport and hardware-backed sealing are unverified. Runtime on
 x86_64 Hypervisor hosts is unverified. The reference covers the listed Signet

@@ -286,7 +286,6 @@ class CaptureEvidenceTests(unittest.TestCase):
             "SIGNET_SOURCE",
             "SIGNET_PUBLIC_REF",
             "QNX_SDP",
-            "SIGNET_SWTPM",
             "SIGNET_SSH_KEY",
         ):
             with self.subTest(name=name):
@@ -315,18 +314,26 @@ class CaptureEvidenceTests(unittest.TestCase):
     def test_vtpm_requires_every_value_it_uses(self):
         values = {
             "SIGNET_VTPM_PORT": "23299",
-            "SIGNET_SWTPM": "/opt/swtpm",
             "SIGNET_ARM_TOOLS": "/opt/arm",
         }
         for profile in ("vtpm", "all"):
-            for name in values:
-                with self.subTest(profile=profile, name=name):
-                    result = self.run_script(profile, **dict(values, **{name: ""}))
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(name, result.stderr)
+            with self.subTest(profile=profile, name="SIGNET_ARM_TOOLS"):
+                result = self.run_script(profile, **dict(values, SIGNET_ARM_TOOLS=""))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("SIGNET_ARM_TOOLS", result.stderr)
         result = self.run_script("vtpm", **dict(values, SIGNET_VTPM_PORT="x"))
         self.assertEqual(result.returncode, 2)
         self.assertEqual(self.stub_log(), [])
+
+    def test_the_vtpm_port_is_optional_for_the_in_host_backend(self):
+        # SIGNET_VTPM_PORT is not required: the in-host vtpmd backend uses a Unix
+        # socket. Without it the script must get past the variable checks.
+        result = self.run_script(
+            "vtpm", SIGNET_VTPM_PORT="", SIGNET_ARM_TOOLS="/opt/arm", SIGNET_PORT="x"
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("SIGNET_VTPM_PORT", result.stderr)
+        self.assertIn("SIGNET_PORT must be a number", result.stderr)
 
     def test_commit_must_be_reachable_from_a_public_ref(self):
         result = self.run_script("baseline", SIGNET_PUBLIC_REF="refs/heads/master")

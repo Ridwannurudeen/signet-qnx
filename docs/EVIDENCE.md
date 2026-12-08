@@ -7,22 +7,28 @@ commit. It does not invoke `host/demo.sh`, `host/demo-vtpm.sh`, `host/vtpm-trial
 or any build/boot helper. `host/capture-evidence.sh` is the producer: it runs those
 demos on a VM, keeps each phase's files apart, and then runs this tool.
 
-Three profiles are supported, one per bundle, all verified by the same tool. The
+Five profiles are supported, one per bundle, all verified by the same tool. The
 event logs `signet-measure` writes in this release carry the header line
 `# signet-eventlog-v2` and bind each path into the extended value; see
 [the event log versions](measurement.md#event-log-versions-and-per-file-diagnostics).
-The tool accepts a v2 log (header first, then one canonical line per measurement) and a
-v1 log (no header), reads the version from the log, and passes `--log-format 2` to the
-pinned `signet-verify` for `reference` and `verify` when the log is v2. The recorded
-transcripts in `checks.json` therefore show the flag, and a header that is removed or
-added fails the replay against the PCRs. v1 stays supported for bundles captured from
-older commits, whose pinned verifier has no `--log-format`.
+The expected log format is not read from the bundle. The tool derives it from the pinned
+commit's `src/measure/signet-measure.c` (v2 when that source writes the v2 header, v1
+otherwise), records it in the source identity, and requires every phase of every profile,
+and both guests of the two-guest profile, to be exactly that format. For v2 it passes
+`--log-format 2` to the pinned `signet-verify` for `reference` and `verify`; for v1 it passes
+no flag, because the verifier of a commit from before the v2 format has none. The recorded
+transcripts in `checks.json` therefore show the flag. A log cannot pick its own replay: a
+v2 log whose header is removed and whose digests are rewritten to the path-bound values is
+rejected as the wrong format, and v1 stays supported only for bundles captured from older
+commits.
 
 | Profile | PCRs | Phases | Produced from |
 |---|---|---|---|
 | `signet-baseline-pcr8-10-v1` | SHA-256 8/9/10 | `genuine`, `tampered`, `restored` | `host/capture-evidence.sh baseline` (`host/demo.sh all`) |
 | `signet-firmware-root-v1` | SHA-256 4/8/9/10 | `genuine`, `firmware-tampered`, `firmware-restored` | `host/capture-evidence.sh firmware-root` (`host/demo.sh firmware-root`) |
-| `signet-vtpm-v1` | SHA-256 8/9/10 | `genuine` | `host/capture-evidence.sh vtpm` (`host/demo-vtpm.sh`, stage 1) |
+| `signet-vtpm-stage2-v1` | SHA-256 8/9/10 | `genuine`, `tampered`, `restored` + `state_checks.json` | `host/capture-evidence.sh vtpm` (`host/demo-vtpm.sh`, stage 2) |
+| `signet-vtpm-host-chain-v1` | SHA-256 8/9/10 | `genuine`, `tampered` + `bind-quote.msg`, `bind-quote.sig`, `bind-ak.pem`, `bind-reference.pcrs` | `host/verify-host-chain.sh` (from the live host-chain output of `host/demo-vtpm.sh`) |
+| `signet-vtpm-two-guest-v1` | SHA-256 8/9/10 | `guest-a`, `guest-b` | `host/verify-two-guest.sh` (from `host/vtpm-two-guest.sh`) |
 
 ## Trust and prerequisites
 
@@ -48,7 +54,10 @@ Every command requires pins supplied independently of the bundle:
   controller line in the bundle must name it.
 - Firmware profile only: `--efi-authenticode-sha256`, the Authenticode SHA-256 of
   the release EFI application. That is the digest firmware extends into PCR 4,
-  after its fixed calling-action and separator events.
+  after its fixed calling-action and separator events. It is optional: when it is
+  omitted the verifier runs in private-EFI mode, pinning PCR 4 directly to the
+  release reference's PCR 4 value instead of publishing the Authenticode digest,
+  and still performs the full signature, nonce and replay checks.
 
 The release EFI image contains QNX material, so it is never published, never
 enters a bundle and is not needed to verify one. Only its Authenticode digest is
@@ -99,8 +108,9 @@ digest is not recomputable on that host. `repro-check.sh` runs the full
 `host/demo.sh build`/`reference` path, which boots the guest, so it also needs
 `SIGNET_SSH_KEY` (the private key) and `SIGNET_SSH_IDENT` exported. The verifier
 itself only ever uses the digest. A wrong digest fails closed: the genuine phase's
-PCR 4 replay and quote then disagree with the signed PCRs. A missing one is a usage
-error, exit 2.
+PCR 4 replay and quote then disagree with the signed PCRs. When omitted, the
+verifier instead pins PCR 4 from the release reference (private-EFI mode), which
+needs no published digest.
 
 The tool reads the commit, its tree ID, `host/signet-verify` and
 `image/etc/signet/measure.list` directly from local Git objects, and checks the
@@ -162,14 +172,15 @@ export SIGNET_PUBLIC_REF=refs/tags/<release tag>   # or refs/remotes/origin/mast
 export QNX_SDP=<QNX SDP installation>
 export SIGNET_SWTPM=<swtpm executable>
 export SIGNET_SSH_KEY=<evidence-build private key>   # its .pub is embedded and published
-export SIGNET_VTPM_PORT=<unused port>
+export SIGNET_VTPM_PORT=<unused port>              # optional: only the TCP backend uses it
 export SIGNET_ARM_TOOLS=<root holding usr/bin/qemu-system-aarch64>
 bash <export>/host/capture-evidence.sh all     # or baseline, firmware-root, vtpm
 ```
 
 Every variable is required, `SIGNET_SWTPM` and `SIGNET_SSH_KEY` for every profile;
-`SIGNET_VTPM_PORT` and `SIGNET_ARM_TOOLS` only when the vTPM profile runs. The only
-default is `SIGNET_LOCK`, `$HOME/qnx-vm.lock`. `SIGNET_SSH_KEY` is an absolute path
+`SIGNET_ARM_TOOLS` only when the vTPM profile runs. `SIGNET_VTPM_PORT` is optional (the
+in-host vtpmd backend uses a Unix socket; only the TCP backend needs a port) and must be a
+number when set. The only default is `SIGNET_LOCK`, `$HOME/qnx-vm.lock`. `SIGNET_SSH_KEY` is an absolute path
 to a private key; its `.pub` is the `mkqnximage --ssh-ident` and the guest SSH key,
 and the capture copies that `.pub` into the publish directory as
 `build-ssh-ident.pub`. Generate it without a passphrase and with a neutral
@@ -216,8 +227,9 @@ export check). The script prints every value it uses. It:
   copies a fresh PCR read, that phase's quote, nonce and quote event log, the
   accepted reference, the AK, `key.fingerprint` and the serial log into
   `exports/<phase>/` before the next boot can replace them;
-- for vTPM, runs `host/demo-vtpm.sh` at stage 1 with a full image build, so the
-  inner image embeds a nonce the host generated for this capture;
+- for vTPM, runs `host/demo-vtpm.sh` at stage 2 with a full image build, so the
+  inner images embed nonces the host generated for this capture and the four
+  baked phase images (provision, genuine, tampered, restored) are produced;
 - runs `capture` for each phase, then `pack` and `verify`, and writes the pins to
   `pins.txt`: the pin arguments on the first line, without `--source`, and the
   SHA-256 of `git -c tar.umask=0002 archive --format=tar <commit>` on the second;
@@ -312,7 +324,8 @@ Authenticode digest is pinned.
 
 ### vTPM exports
 
-A single `genuine` phase; no gate log. The reference is the host-predicted
+Three attest phases (`genuine`, `tampered`, `restored`) plus the top-level
+`state_checks.json`; no gate log. The reference is the host-predicted
 `expected.pcrs` produced by `image/build-vtpm-images.sh`, not a guest-enrolled
 reference.
 
@@ -321,24 +334,81 @@ reference.
 | `ak.pem` | Guest-emitted attestation public key |
 | `expected.pcrs` | Host-predicted reference, 96 raw bytes in order 8/9/10 |
 | `pcrs.bin` | Guest-emitted live PCR read, 8/9/10 |
-| `eventlog` | Guest `signet-measure` log (v2: header line, then the four source-defined entries) |
-| `quote.msg`, `quote.sig`, `nonce.hex` | The quote over the nonce built into the inner image |
+| `eventlog` | Guest `signet-measure` log in source order (v2: header line, then one entry per measured file) |
+| `quote.msg`, `quote.sig`, `nonce.hex` | The quote over the nonce built into the phase image |
 
-The guest must measure exactly `devc-tpm` (PCR 8), `libtss2-tcti-device.so.0`
-and `signet-measure` (PCR 9), and `vtpm-guest.sh` (PCR 10), in that order. That
-list is a constant in the tool, kept equal to the manifest in
-`image/build-vtpm-images.sh` by a test; it is not read from the pinned commit.
-`pack` records the `--require-signet-pcrs` verification.
+The guest must measure exactly the manifest entries in
+`image/build-vtpm-images.sh`, in source order, mapped to `/proc/boot/`. That
+list is read from the pinned source commit at verify time (never the working
+copy), and the tampered phase must change only the `/proc/boot/signet-measure`
+digest at PCR 9.
 
-What a vTPM bundle shows is internal consistency: the quote verifies under the
-attestation key the guest created in that run, answers the nonce recorded with
-it, and its PCRs equal the host's prediction from the built image. Each run starts a
-fresh software TPM and creates a new key, so the AK pin is the run's own output,
-not an independently enrolled identity, and anyone can sign a matching bundle
-under a key of their own. The nonce is generated by the host when the inner image
-is built; `host/capture-evidence.sh` always rebuilds, so each capture has its own
-nonce, while `host/demo-vtpm.sh --run-only` reuses the last build's. That the run
-happened rests on the maintainers' recorded run.
+What a vTPM bundle shows is internal consistency: each phase's quote verifies
+under the attestation key the guest created in that run, answers the nonce
+recorded with it, and (except the tampered phase) its PCRs equal the host's
+prediction from the built image. Each run starts a fresh software TPM and creates
+a new key, so the AK pin is the run's own output, not an independently enrolled
+identity, and anyone can sign a matching bundle under a key of their own. The
+nonces are generated by the host when the inner images are built;
+`host/capture-evidence.sh` always rebuilds, so each capture has its own nonces,
+while `host/demo-vtpm.sh --run-only` reuses the last build's. That the run
+happened rests on the maintainers' recorded run. The five state-integrity checks
+are recorded-local observations, not attestation, and the verifier reports them
+as unauthenticated.
+
+### Host-chain exports
+
+The outer host measures its own backend files (`host/vtpm-host-measure.list`) into host
+PCRs 8/9/10 and quotes them under a persistent host AK. Two host quotes are recorded: the
+genuine host, and the same host after `/data/vdev-tpm-tis.so` is altered. Each host quote's
+qualifying data is a digest that binds a fresh host nonce, the guest id, the guest AK qualified name
+and the guest's genuine quote (`vtpmd --bind-quote`, `signet-vtpm-bind-v2`). The two host
+quotes use two different nonces, so the tampered quote is not a replay of the genuine one.
+
+The verifier checks, for this profile:
+
+- each host quote against its own replayed log (signature, nonce, quote-to-log binding), the
+  genuine one against the release reference (exit 0) and the tampered one against it
+  (exit 1, PCR 8, and only the `/data/vdev-tpm-tis.so` entry changed);
+- the guest quote carried with the bundle (`bind-quote.msg`, `bind-quote.sig`, `bind-ak.pem`,
+  `bind-reference.pcrs`): `bind-ak.pem` must be the pinned `--guest-ak-sha256`, the signature
+  must verify under it, and the quote's `qualifiedSigner` must equal the pinned
+  `--guest-ak-name`. That is the AK's qualified name as the TPM reports it (`tpm2_readpublic -q`
+  at provisioning), not the plain object name; the two differ because a qualified name also
+  covers the parent chain. The quote is parsed in full: `TPM_ST_ATTEST_QUOTE`, exactly one SHA-256
+  selection of PCRs 8, 9 and 10 as a canonical three-byte bitmap, a 32-byte nonce and no
+  trailing bytes. A signed attestation of another kind (for example `TPM_ST_ATTEST_TIME`),
+  of other PCRs, or with extra bytes is refused;
+- the guest quote against the genuine guest state: `bind-reference.pcrs` is the guest's
+  release reference (its PCRs 8, 9 and 10, 96 bytes), it must be the pinned
+  `--guest-reference-sha256`, and the quote's `pcrDigest` must equal the SHA-256 of that file.
+  A validly signed quote of a tampered guest, or of another guest, has another digest and is
+  refused. `host/verify-host-chain.sh` pins the guest's `expected.pcrs` from the same run;
+- each host quote's qualifying data against the digest recomputed from its own pinned nonce,
+  `--guest-id`, `--guest-ak-name` and that guest quote.
+
+`host/verify-host-chain.sh` takes the release reference from `host-reference.pcrs`, which
+`host/demo-vtpm.sh` predicts on the build host (`host/vtpm-reference.py predict`) from the
+built files before the host runs anything, not from this run's own log. The script then
+requires the run's genuine host log to replay to exactly that prediction. The live script also
+requires the sealed vTPM state to refuse to open on the tampered host with the exact
+message `vtpmd: host key unseal failed rc=0x99d` (policy failure), and to open again once the
+file is restored.
+
+What this does not establish: the host AK and the guest AK are the run's own output (the
+host creates its AK, the guest creates its AK at provisioning), so the pins are not
+independently enrolled identities. The verifier compares the guest quote's `qualifiedSigner`
+with the pinned name and checks the signature under the pinned key; it does not derive the
+name from the key. The build host that computes the prediction, and the copy of its files to
+the Hypervisor host, are trusted. The bundle is recorded-local evidence from one run.
+
+Two further limits apply to what the vTPM bundles record. First, `vtpmd --host-pcr-policy`
+unseals its state key through a salted, parameter-encrypted policy session. The test in
+`vtpmd/test-daemon.py` checks that behaviour against `swtpm` (the key unseals, and after a
+host PCR 8 extend the unseal is refused with `rc=0x99d`). It does not capture the host TPM
+transport, so the encryption of that session on the wire is not tested. Second, the
+`vdev-tpm-tis` device cannot signal a guest reset to `vtpmd`, so the trial restarts `vtpmd`
+before each guest boot to give the guest a power-on TPM.
 
 ## Capture and pack local files
 
@@ -362,8 +432,10 @@ python3 host/verify_evidence.py verify "$OUT/bundle" "${PINS[@]}"
 The firmware profile uses `--profile signet-firmware-root-v1`, the phases
 `genuine`, `firmware-tampered` and `firmware-restored`, and adds
 `--efi-authenticode-sha256 "$EFI"`. The vTPM profile uses
-`--profile signet-vtpm-v1`, the single phase `genuine` captured from the demo's
-work directory with no `--serial`, and no `--key-fingerprint`.
+`--profile signet-vtpm-stage2-v1` with the three phases `genuine`, `tampered`
+and `restored` captured from the demo's per-phase work directories (no
+`--serial`, no `--key-fingerprint`), plus the top-level `state_checks.json`
+recording the five state-integrity checks.
 
 Each capture reads one phase's own export directory. Outputs must not already exist, including empty directories and dangling links.
 The output parent must exist. After validation, content and metadata are copied
@@ -411,13 +483,22 @@ restored/  ...                                                    gate.log check
 The firmware bundle uses `genuine/`, `firmware-tampered/`, `firmware-restored/`
 with the same per-phase files (PCR files are 128 bytes) plus no image: the
 release EFI application is recorded only as `efi_authenticode_sha256` in the
-manifest. The vTPM bundle has a single `genuine/` directory without `gate.log`.
+manifest. The vTPM bundle has `genuine/`, `tampered/` and `restored/` directories
+without `gate.log`, plus a top-level `state_checks.json`. The host-chain bundle
+has `genuine/` and `tampered/` directories plus the top-level `bind-quote.msg`,
+`bind-quote.sig`, `bind-ak.pem` and `bind-reference.pcrs` (the guest's quote the host quotes
+bind to, its signature, the guest AK and the guest's release reference). The two-guest bundle
+has `guest-a/` and `guest-b/` directories.
 
 `manifest.json` keys: `profile`, `evidence_class`, `source`, `ak_sha256`,
-`reference_sha256`, `files`, `key_fingerprint` (baseline and firmware) and
-`efi_authenticode_sha256` (firmware). `source` carries
-`commit`, `tree`, `verifier_sha256`, and the ordered `pcr9_paths` for the
-baseline and firmware profiles. `files` maps every relative artifact path to
+`reference_sha256`, `files`, `key_fingerprint` (baseline and firmware),
+`efi_authenticode_sha256` (firmware, optional), `bind_nonce`, `tampered_bind_nonce`,
+`guest_id`, `guest_ak_name`, `guest_ak_sha256` and `guest_reference_sha256` (host-chain), and
+`guest_b_ak_sha256` and `guest_b_reference_sha256` (two-guest). `source` carries
+`commit`, `tree`, `verifier_sha256`, `log_format` (1 or 2, from the pinned commit's
+`src/measure/signet-measure.c`), the ordered `pcr9_paths` for the baseline and firmware
+profiles, `vtpm_inventory` for the vTPM and two-guest profiles, and `host_chain_inventory`
+for the host-chain profile. `files` maps every relative artifact path to
 `{ "sha256": ..., "size": ... }`.
 
 Each `checks.json` records the profile, source, phase and the independent
@@ -450,8 +531,31 @@ the pinned source.
   tampered `pcrs.bin` must keep PCRs 8/9/10 equal to the release. The bundle
   shows that the tampered boot's PCR 4 differs from the release prediction while
   PCRs 8/9/10 hold; it does not show which byte of the image changed.
-- vTPM: `reference` must exit 0 and equal the pinned host-predicted reference;
-  `verify --require-signet-pcrs` must exit 0; there is no gate phase.
+- vTPM: every phase's quote must verify against its own replayed PCRs (signature,
+  nonce and quote-to-log binding), and `verify --require-signet-pcrs` against the
+  pinned host-predicted reference must be 0/1/0 with the tampered failure naming
+  PCR 9; there is no gate phase. The five state checks record PASS in
+  `state_checks.json`. The tampered phase is held to the same standard as the others: its
+  quote must also verify (exit 0) against its own replayed, tampered PCRs, so a zero
+  signature, a copied genuine quote, a wrong nonce or a log that does not replay is
+  rejected, not accepted as "a failure".
+- Host-chain: see the host-chain exports above.
+- Two-guest: each guest passes the vTPM checks under its own AK, nonce and reference
+  (`guest-a` under the main pins, `guest-b` under `--guest-b-ak-sha256` and
+  `--guest-b-reference-sha256`); the two AKs, nonces and references must all differ, and both
+  logs must be the format the pinned commit writes. The bundle does not show that the guests
+  ran at the same time: the `concurrent` evidence is the live log of
+  `host/vtpm-two-guest.sh`, which proves overlap only when both guests had announced their
+  start before either reported ready. Every two-guest boot is held for 20 seconds
+after it starts (an optional third field in the guest's baked input file), so the second
+guest has started before the first finishes. The guests run without `--host-pcr-policy`, so their
+  state is not sealed to the host PCRs.
+- Event log format: the format comes from the pinned commit, never from the bundle (see the
+  top of this document). The verifier reads every log with that format expected, passes
+  `--log-format 2` to `reference` and `verify` when it is 2 and no flag when it is 1, treats
+  the header as part of the canonical log form, and records the flag in the `checks.json`
+  transcripts. A log of the other format, in any phase or for either guest, is refused; a v2
+  log rewritten as the v1 log that replays to the same PCRs is refused for the same reason.
 
 Exit statuses for all three commands and profiles:
 
@@ -471,7 +575,7 @@ python3 -m unittest discover -s tests
 
 `tests/test_evidence.py` covers the baseline profile and the offline Git/
 publication boundaries. `tests/test_evidence_profiles.py` covers the
-firmware-root and vTPM profiles with synthetic signed quotes via the actual
+firmware-root, vTPM, host-chain and two-guest profiles with synthetic signed quotes via the actual
 pinned verifier; every profile check is shown to reject a tampered input. Tests
 create temporary files under `build/` and an in-memory signing key; no fixture
 is a recorded run. The synthetic firmware fixture uses a layout-valid PE32+
@@ -486,8 +590,8 @@ replace a capture from a clean export on a clean VM.
 `host/inspect.html` is a standalone page. It loads a `signet-report-v1` JSON file only
 through its file picker or by drag and drop, reads it with `FileReader` and `JSON.parse`,
 and runs no code from the file. It works from `file://` and shows only the sections that
-the loaded JSON contains. The producer, `signet-verify --json`, is being built separately
-and is not part of this branch, so no tool here writes this file yet.
+the loaded JSON contains. The producer is `host/verify_evidence.py verify --json`,
+which writes the `signet-report-v1` JSON for the verified bundle.
 
 ```json
 {
@@ -505,7 +609,7 @@ and is not part of this branch, so no tool here writes this file yet.
           "role": "<free text>",
           "verdict": "PASS | FAIL",
           "pcrs": [8, 9, 10],
-          "gate": "OPEN | CLOSED",
+          "gate": "OPEN | CLOSED | NA",
           "file_diffs": [
             {"status": "CHANGED | MISSING | UNEXPECTED", "pcr": 8, "path": "/bin/x",
              "expected": "<hex>", "got": "<hex>"}

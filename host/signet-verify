@@ -347,9 +347,11 @@ def load_expected(path, selection=None, firmware=False):
             for i, p in enumerate(selection)}
 
 
-def measured_values(entries, efi, application=None):
+def measured_values(entries, efi, application=None, pcr4_pin=None):
     pcrs = replay(entries)
-    if efi or application:
+    if pcr4_pin is not None:
+        pcrs[4] = pcr4_pin
+    elif efi or application:
         pcrs[4] = predict_firmware_pcr4(efi, application)
     return pcrs
 
@@ -357,6 +359,12 @@ def measured_values(entries, efi, application=None):
 def parse_authenticode(value):
     if len(value) != 2 * DIGEST_LEN or any(c not in "0123456789abcdef" for c in value):
         raise argparse.ArgumentTypeError("--efi-authenticode must be 64 lowercase hex digits")
+    return bytes.fromhex(value)
+
+
+def parse_sha256(value):
+    if len(value) != 2 * DIGEST_LEN or any(c not in "0123456789abcdef" for c in value):
+        raise argparse.ArgumentTypeError("--pcr4 must be 64 lowercase hex digits")
     return bytes.fromhex(value)
 
 
@@ -387,11 +395,12 @@ def pinned_version(args):
 
 def cmd_reference(args):
     application = getattr(args, "efi_authenticode", None)
-    firmware = bool(args.efi or application)
+    pcr4 = getattr(args, "pcr4", None)
+    firmware = bool(args.efi or application or pcr4)
     if firmware and not args.pcrs:
         raise Malformed("--efi reference requires --pcrs including PCR 4")
     entries = read_eventlog(args.eventlog, pinned_version(args))
-    pcrs = measured_values(entries, args.efi, application)
+    pcrs = measured_values(entries, args.efi, application, pcr4)
     selection = getattr(args, "pcrs_selection", None)
     default_selection = ([4] if firmware else []) + list(
         range(PCR_FIRST, PCR_FIRST + len(pcrs) - firmware))
@@ -440,7 +449,8 @@ def cmd_verify(args):
         return 1
     quoted_nonce, selections, signed_digest = parse_attest(msg)
     application = getattr(args, "efi_authenticode", None)
-    firmware = bool(args.efi or application)
+    pcr4 = getattr(args, "pcr4", None)
+    firmware = bool(args.efi or application or pcr4)
     if getattr(args, "require_signet_pcrs", False) and selections != [(TPM_ALG_SHA256, [8, 9, 10])]:
         print("verdict: FAIL, the quote must select exactly SHA-256 PCRs 8,9,10", file=sys.stderr)
         return 1
@@ -451,7 +461,7 @@ def cmd_verify(args):
         raise Malformed("firmware reference requires --efi release.efi or --efi-authenticode")
     expected = load_expected(args.expected, getattr(args, "pcrs_selection", None), firmware)
     entries = read_eventlog(args.eventlog, pinned_version(args))
-    pcrs = measured_values(entries, args.efi, application)
+    pcrs = measured_values(entries, args.efi, application, pcr4)
     try:
         if selections != [(TPM_ALG_SHA256, sorted(expected))]:
             raise Malformed("quote must select exactly SHA-256 PCRs " +
@@ -507,6 +517,8 @@ def main():
     f.add_argument("--efi", help="release EFI application for fixed firmware PCR 4 prediction")
     f.add_argument("--efi-authenticode", type=parse_authenticode,
                    help="pinned Authenticode SHA-256 of that application, instead of --efi")
+    f.add_argument("--pcr4", type=parse_sha256,
+                   help="pinned PCR 4 digest (private-EFI mode: the release reference's PCR 4 value)")
     r.add_argument("--pcrs-selection", type=parse_pcr_selection,
                    help="PCR numbers in raw digest order; required for noncontiguous PCRs")
     r.add_argument("--log-format", type=int, choices=(1, 2), default=1,
@@ -534,6 +546,8 @@ def main():
     f.add_argument("--efi", help="release EFI application required by firmware references")
     f.add_argument("--efi-authenticode", type=parse_authenticode,
                    help="pinned Authenticode SHA-256 of that application, instead of --efi")
+    f.add_argument("--pcr4", type=parse_sha256,
+                   help="pinned PCR 4 digest (private-EFI mode: the release reference's PCR 4 value)")
     v.add_argument("--pcrs-selection", type=parse_pcr_selection,
                    help="PCR numbers in raw digest order; defaults to PCR 8 onward, plus 4 with --efi")
     v.set_defaults(func=cmd_verify)

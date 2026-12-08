@@ -1,0 +1,8 @@
+# Outer-host measurement (signet-measure manifest). Keep in lockstep with
+# the pinned commit read by host/verify_evidence.py (source_host_chain_inventory).
+8 /data/vdev-tpm-tis.so
+8 /data/vtpmd
+8 /data/libtpms.so.10
+9 /data/devc-tpm
+10 /data/guest.conf
+10 /data/inner-genuine.ifs

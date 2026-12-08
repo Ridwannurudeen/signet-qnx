@@ -104,7 +104,7 @@
       out.appendChild(el("p", "This report has no phases or state checks to show.", "hint"));
       return;
     }
-    var vt = table(["Profile", "Phase", "Role", "Verdict", "PCRs", "Gate", "Files that differ (from the guest's own log, not attested)"]);
+    var vt = table(["Profile", "Phase", "Role", "Verdict", "PCRs", "Gate", "Files that differ (diagnostic from the measured event log, not attested)"]);
     var pcr4 = table(["Profile", "Phase", "Verdict"]);
     var states = table(["Profile", "Check", "Verdict", "Detail"]);
 

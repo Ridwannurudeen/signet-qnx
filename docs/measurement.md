@@ -138,6 +138,8 @@ pin ignores paths. `host/demo.sh`, `host/demo-vtpm.sh` and `host/verify_evidence
 verifier pinned to the commit under test, so bundles from older commits stay verifiable.
 Pass `--log-format 2` yourself when calling `signet-verify` on a log from this release.
 
+`host/verify-host-chain.sh`, `image/build-vtpm-images.sh` and `host/vtpm-reference.py` also assume v2: the image build stops if the packed `signet-measure` does not write it, and the host reference is predicted with the path-bound extend.
+
 `reference --save-eventlog FILE` keeps a copy of the log that produced the reference.
 Given that copy as `verify --reference-eventlog FILE`, a FAIL names the files behind each
 differing PCR in 8-15 on stderr (values here are illustrative):

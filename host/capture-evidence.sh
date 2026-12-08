@@ -21,10 +21,11 @@
 #   SIGNET_PUBLIC_REF     refs/remotes/... or refs/tags/... fetched from the public
 #                         repository; the commit must be reachable from it
 #   QNX_SDP               QNX SDP installation the demos source
-#   SIGNET_SWTPM          swtpm executable the demos use (no silent default)
+#   SIGNET_SWTPM          swtpm executable (optional; defaults to the pinned $HOME/signet-tools/prefix/bin/swtpm)
 #   SIGNET_SSH_KEY        evidence-build private key; its .pub is the guest build
 #                         ident and SSH key, and is published as build-ssh-ident.pub
-# vTPM profile, also required: SIGNET_VTPM_PORT, SIGNET_ARM_TOOLS.
+# vTPM profile, also required: SIGNET_ARM_TOOLS. SIGNET_VTPM_PORT is optional (TCP
+# backend only) and must be a number when set.
 # `clean` requires only SIGNET_VM and SIGNET_EVIDENCE.
 # Optional: SIGNET_LOCK (default $HOME/qnx-vm.lock).
 set -euo pipefail
@@ -454,7 +455,14 @@ fi
 : "${SIGNET_SOURCE_COMMIT:?set the full source commit of this export}"
 : "${SIGNET_PUBLIC_REF:?set the public ref that holds the source commit}"
 : "${QNX_SDP:?set the QNX SDP installation}"
-: "${SIGNET_SWTPM:?set the swtpm executable}"
+if [ -z "${SIGNET_SWTPM:-}" ]; then
+    if [ -x "$HOME/signet-tools/prefix/bin/swtpm" ]; then
+        SIGNET_SWTPM=$HOME/signet-tools/prefix/bin/swtpm
+    else
+        echo "capture-evidence: SIGNET_SWTPM is unset and the pinned swtpm is absent ($HOME/signet-tools/prefix/bin/swtpm)" >&2
+        exit 2
+    fi
+fi
 : "${SIGNET_SSH_KEY:?set the evidence-build private key path}"
 [[ $SIGNET_SSH_KEY = /* ]] || { echo "SIGNET_SSH_KEY must be an absolute path" >&2; exit 2; }
 SSH_IDENT=$SIGNET_SSH_KEY.pub
@@ -465,9 +473,11 @@ validate_pub "$SSH_IDENT" || { echo "capture-evidence: $SSH_IDENT is not a valid
 [[ $SIGNET_PUBLIC_REF = refs/remotes/?* || $SIGNET_PUBLIC_REF = refs/tags/?* ]] ||
     { echo "SIGNET_PUBLIC_REF must be a full refs/remotes/ or refs/tags/ name" >&2; exit 2; }
 if [[ " ${PROFILES[*]} " = *" vtpm "* ]]; then
-    : "${SIGNET_VTPM_PORT:?set the vTPM backend port}"
     : "${SIGNET_ARM_TOOLS:?set the aarch64 tools root}"
-    [[ $SIGNET_VTPM_PORT =~ ^[0-9]+$ ]] || { echo "SIGNET_VTPM_PORT must be a number" >&2; exit 2; }
+    # The in-host vtpmd backend uses a Unix socket; SIGNET_VTPM_PORT only matters for
+    # the TCP backend, so it is optional and checked only when given.
+    [[ -z ${SIGNET_VTPM_PORT:-} || $SIGNET_VTPM_PORT =~ ^[0-9]+$ ]] ||
+        { echo "SIGNET_VTPM_PORT must be a number" >&2; exit 2; }
 fi
 export SIGNET_PORT QNX_SDP SIGNET_SWTPM SIGNET_SSH_KEY
 
@@ -543,18 +553,31 @@ for profile in "${PROFILES[@]}"; do
         done
         ;;
     vtpm)
-        name=signet-vtpm-v1
-        echo "capture-evidence: vtpm backend port $SIGNET_VTPM_PORT, swtpm $SIGNET_SWTPM, tools $SIGNET_ARM_TOOLS"
-        # Stage 1, with a full image build: the inner image embeds a nonce generated
-        # for this capture.
-        run_demo supervised "$VM" env SIGNET_VM="$VM" SIGNET_WORK="$PRIVATE/work" SIGNET_STAGE2=0 \
+        name=signet-vtpm-stage2-v1
+        echo "capture-evidence: vtpm backend ${SIGNET_VTPM_PORT:+port $SIGNET_VTPM_PORT, }tools $SIGNET_ARM_TOOLS"
+        # Stage 2: in-host vtpmd. Four baked phase images (provision + genuine +
+        # tampered + restored) with fresh nonces; the demo emits per-phase artifacts
+        # and the five state-integrity checks.
+        run_demo supervised "$VM" env SIGNET_VM="$VM" SIGNET_WORK="$PRIVATE/work" SIGNET_STAGE2=1 \
             SIGNET_SSH_IDENT="local/build-ssh-ident.pub" SIGNET_SSH_KEY="$SIGNET_SSH_KEY" \
             bash "$REPO/host/demo-vtpm.sh"
         pins=(--commit "$SIGNET_SOURCE_COMMIT" --profile "$name"
               --ak-sha256 "$(sha "$PRIVATE/work/ak.pem")"
               --reference-sha256 "$(sha "$PRIVATE/work/expected.pcrs")")
-        evidence capture --phase genuine --work "$PRIVATE/work" --output "$PRIVATE/captures/genuine" \
-            --source "$SIGNET_SOURCE" "${pins[@]}"
+        for phase in genuine tampered restored; do
+            work=$PRIVATE/capture-work/$phase
+            mkdir -p "$work"
+            cp -- "$PRIVATE/work/ak.pem" "$work/ak.pem"
+            cp -- "$PRIVATE/work/expected.pcrs" "$work/expected.pcrs"
+            cp -- "$PRIVATE/work/nonce-$phase.hex" "$work/nonce.hex"
+            for artifact in eventlog pcrs.bin quote.msg quote.sig; do
+                cp -- "$PRIVATE/work/phase-$phase/$artifact" "$work/$artifact"
+            done
+            evidence capture --phase "$phase" --work "$work" --output "$PRIVATE/captures/$phase" \
+                --source "$SIGNET_SOURCE" "${pins[@]}"
+        done
+        python3 "$REPO/host/vtpm-state-checks.py" \
+            "$PRIVATE/work/guest-trial.log" "$PRIVATE/captures/state_checks.json"
         ;;
     esac
     evidence pack --captures "$PRIVATE/captures" --output "$OUT/bundle" \

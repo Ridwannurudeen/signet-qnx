@@ -12,12 +12,19 @@ $(OUT)/vdev-tpm-tis.so: $(SOURCES) $(HEADERS)
 		-Wl,-soname,vdev-tpm-tis.so -o $@ $(SOURCES) -lsocket
 
 HOST_OUT = ../../build/host
+HOST_SAN_OUT = ../../build/host-san
 HOSTCC ?= cc
-.PHONY: test
+SAN_CFLAGS = -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1
+.PHONY: test test-san
 test: $(HOST_OUT)/test-vdev-tis $(HOST_OUT)/test-vdev-backend $(HOST_OUT)/test-vdev-worker
 	$(HOST_OUT)/test-vdev-tis
 	$(HOST_OUT)/test-vdev-backend
 	$(HOST_OUT)/test-vdev-worker
+
+test-san: $(HOST_SAN_OUT)/test-vdev-tis $(HOST_SAN_OUT)/test-vdev-backend $(HOST_SAN_OUT)/test-vdev-worker
+	$(HOST_SAN_OUT)/test-vdev-tis
+	$(HOST_SAN_OUT)/test-vdev-backend
+	$(HOST_SAN_OUT)/test-vdev-worker
 
 $(HOST_OUT)/test-vdev-tis: test-tis.c tis-device.c backend.c $(HEADERS)
 	mkdir -p $(HOST_OUT)
@@ -30,3 +37,15 @@ $(HOST_OUT)/test-vdev-backend: test-backend.c backend.c backend.h
 $(HOST_OUT)/test-vdev-worker: test-worker.c tis-worker.c tis-device.c backend.c $(HEADERS)
 	mkdir -p $(HOST_OUT)
 	$(HOSTCC) $(CFLAGS) $(LDFLAGS) -pthread -o $@ test-worker.c tis-worker.c tis-device.c backend.c
+
+$(HOST_SAN_OUT)/test-vdev-tis: test-tis.c tis-device.c backend.c $(HEADERS)
+	mkdir -p $(HOST_SAN_OUT)
+	$(HOSTCC) $(CFLAGS) $(SAN_CFLAGS) $(LDFLAGS) -o $@ test-tis.c tis-device.c
+
+$(HOST_SAN_OUT)/test-vdev-backend: test-backend.c backend.c backend.h
+	mkdir -p $(HOST_SAN_OUT)
+	$(HOSTCC) $(CFLAGS) $(SAN_CFLAGS) $(LDFLAGS) -o $@ test-backend.c backend.c
+
+$(HOST_SAN_OUT)/test-vdev-worker: test-worker.c tis-worker.c tis-device.c backend.c $(HEADERS)
+	mkdir -p $(HOST_SAN_OUT)
+	$(HOSTCC) $(CFLAGS) $(SAN_CFLAGS) $(LDFLAGS) -pthread -o $@ test-worker.c tis-worker.c tis-device.c backend.c

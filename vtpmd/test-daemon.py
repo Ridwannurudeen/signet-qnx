@@ -90,7 +90,7 @@ class DaemonTests(unittest.TestCase):
             log.close()
 
     def launch(self, provision=False, directory=None, guest="guest-a", ready=True,
-               expected=None, host_tpm=None):
+               expected=None, host_tpm=None, extra=()):
         directory = directory or self.directory
         log_path = self.root / f"log-{len(self.logs)}-{self.id().split('.')[-1]}"
         log = log_path.open("wb")
@@ -101,6 +101,7 @@ class DaemonTests(unittest.TestCase):
                 "--pid-file", f"{directory}/pid"]
         if provision:
             args.extend(["--provision", "yes"])
+        args.extend(extra)
         process = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT)
         self.children.append(process)
         if not ready:
@@ -149,6 +150,28 @@ class DaemonTests(unittest.TestCase):
         self.launch(ready=False, expected="state epoch mismatch")
         (self.directory / "permanent.bin").write_bytes(newer)
         self.stop(self.launch())
+
+    def test_host_pcr_policy_session_unseals_until_a_host_pcr_changes(self):
+        # The key is sealed under a PCR policy and unsealed through an encrypted policy
+        # session; a later change of a policy PCR must close it.
+        policy = ("--host-pcr-policy", "8,9,10")
+        self.stop(self.launch(provision=True, extra=policy))
+        self.assertTrue((self.directory / "host-key.bin").exists())
+        process = self.launch(extra=policy)
+        with self.connect() as client:
+            self.assertEqual(exchange(client, command(0x144, b"\x00\x00"))[6:10], b"\0" * 4)
+        self.stop(process)
+        # TPM2_PCR_Extend of host PCR 8 (SHA-256) with an empty-password session.
+        password = bytes.fromhex("400000090000000000")
+        extend = (
+            struct.pack(">I", 8)
+            + struct.pack(">I", len(password)) + password
+            + struct.pack(">IH", 1, 0x000B) + bytes(range(32))
+        )
+        with socket.create_connection(("127.0.0.1", PORT), timeout=5) as host:
+            host.settimeout(10)
+            self.assertEqual(exchange(host, command(0x182, extend, True))[6:10], b"\0" * 4)
+        self.launch(ready=False, expected="host key unseal failed rc=0x99d", extra=policy)
 
     def test_missing_state_and_reprovision_fail(self):
         self.stop(self.launch(provision=True))

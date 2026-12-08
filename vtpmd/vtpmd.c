@@ -54,8 +54,242 @@ struct state_slot {
 };
 static struct state_slot slots[3];
 
+#define BIND_LABEL "signet-vtpm-bind-v2"
+#define MAX_HOST_PCRS 24
+static uint32_t host_pcr_policy[MAX_HOST_PCRS];
+static size_t host_pcr_count;
+
 static int write_file(const char *path, const uint8_t *buffer, size_t length);
 static int advance_epoch(void);
+static int valid_guest_id(const char *id);
+
+static int parse_pcr_list(const char *text) {
+    host_pcr_count = 0;
+    if (text == NULL || *text == '\0') {
+        return -1;
+    }
+    const char *cursor = text;
+    while (*cursor != '\0') {
+        if (host_pcr_count >= MAX_HOST_PCRS) {
+            return -1;
+        }
+        if (*cursor < '0' || *cursor > '9') {
+            return -1;
+        }
+        char *end = NULL;
+        errno = 0;
+        unsigned long value = strtoul(cursor, &end, 10);
+        if (errno != 0 || end == cursor || value > 23 || (*end != '\0' && *end != ',')) {
+            return -1;
+        }
+        for (size_t i = 0; i < host_pcr_count; i++) {
+            if (host_pcr_policy[i] == (uint32_t)value) {
+                return -1;
+            }
+        }
+        host_pcr_policy[host_pcr_count++] = (uint32_t)value;
+        if (*end == '\0') {
+            break;
+        }
+        if (end[1] == '\0') {
+            return -1;
+        }
+        cursor = end + 1;
+    }
+    return host_pcr_count > 0 ? 0 : -1;
+}
+
+static void fill_pcr_selection(TPML_PCR_SELECTION *pcrs) {
+    memset(pcrs, 0, sizeof(*pcrs));
+    if (host_pcr_count == 0) {
+        return;
+    }
+    pcrs->count = 1;
+    pcrs->pcrSelections[0].hash = TPM2_ALG_SHA256;
+    pcrs->pcrSelections[0].sizeofSelect = 3;
+    for (size_t i = 0; i < host_pcr_count; i++) {
+        uint32_t pcr = host_pcr_policy[i];
+        if (pcr < 24) {
+            pcrs->pcrSelections[0].pcrSelect[pcr >> 3] |= (uint8_t)(1u << (pcr & 7));
+        }
+    }
+}
+
+static TSS2_RC build_policy_digest(ESYS_CONTEXT *esys, TPML_PCR_SELECTION *pcrs,
+                                   TPM2B_DIGEST *digest) {
+    if (host_pcr_count == 0) {
+        *digest = (TPM2B_DIGEST){0};
+        return TSS2_RC_SUCCESS;
+    }
+    TSS2_RC rc;
+    ESYS_TR trial = ESYS_TR_NONE;
+    TPM2B_DIGEST *policy = NULL;
+    TPMT_SYM_DEF symmetric = {.algorithm = TPM2_ALG_NULL};
+    /* NULL nonceCaller: ESYS supplies a hash-sized nonce (the TPM rejects an empty one). */
+    rc = Esys_StartAuthSession(esys, ESYS_TR_NONE, ESYS_TR_NONE, ESYS_TR_NONE,
+                               ESYS_TR_NONE, ESYS_TR_NONE, NULL,
+                               TPM2_SE_TRIAL, &symmetric, TPM2_ALG_SHA256, &trial);
+    if (rc == TSS2_RC_SUCCESS) {
+        rc = Esys_PolicyPCR(esys, trial, ESYS_TR_NONE, ESYS_TR_NONE, ESYS_TR_NONE,
+                            NULL, pcrs);
+    }
+    if (rc == TSS2_RC_SUCCESS) {
+        rc = Esys_PolicyGetDigest(esys, trial, ESYS_TR_NONE, ESYS_TR_NONE, ESYS_TR_NONE,
+                                  &policy);
+    }
+    if (rc == TSS2_RC_SUCCESS && policy != NULL) {
+        *digest = *policy;
+    }
+    Esys_Free(policy);
+    if (trial != ESYS_TR_NONE) {
+        Esys_FlushContext(esys, trial);
+    }
+    return rc;
+}
+
+static TSS2_RC start_policy_session(ESYS_CONTEXT *esys, ESYS_TR parent,
+                                    TPML_PCR_SELECTION *pcrs, ESYS_TR *session) {
+    *session = ESYS_TR_NONE;
+    TSS2_RC rc;
+    /* Same AES-128-CFB parameter encryption as the salted HMAC session: the
+     * unsealed state key must never cross the host TPM transport in plaintext. */
+    TPMT_SYM_DEF symmetric = {.algorithm = TPM2_ALG_AES,
+        .keyBits = {.aes = 128}, .mode = {.aes = TPM2_ALG_CFB}};
+    /* NULL nonceCaller: ESYS supplies a hash-sized nonce (the TPM rejects an empty one). */
+    rc = Esys_StartAuthSession(esys, parent, ESYS_TR_NONE, ESYS_TR_NONE,
+                               ESYS_TR_NONE, ESYS_TR_NONE, NULL,
+                               TPM2_SE_POLICY, &symmetric, TPM2_ALG_SHA256, session);
+    if (rc == TSS2_RC_SUCCESS) {
+        rc = Esys_TRSess_SetAttributes(esys, *session,
+                                       TPMA_SESSION_ENCRYPT | TPMA_SESSION_CONTINUESESSION,
+                                       0xff);
+    }
+    if (rc == TSS2_RC_SUCCESS) {
+        rc = Esys_PolicyPCR(esys, *session, ESYS_TR_NONE, ESYS_TR_NONE, ESYS_TR_NONE,
+                            NULL, pcrs);
+    }
+    if (rc != TSS2_RC_SUCCESS && *session != ESYS_TR_NONE) {
+        Esys_FlushContext(esys, *session);
+        *session = ESYS_TR_NONE;
+    }
+    return rc;
+}
+
+static int hex_nibble(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+static int decode_hex(const char *text, uint8_t *out, size_t max) {
+    size_t length = strlen(text);
+    if (length == 0 || length % 2 != 0 || length / 2 > max) {
+        return -1;
+    }
+    for (size_t i = 0; i < length / 2; i++) {
+        int high = hex_nibble(text[2 * i]);
+        int low = hex_nibble(text[2 * i + 1]);
+        if (high < 0 || low < 0) {
+            return -1;
+        }
+        out[i] = (uint8_t)((high << 4) | low);
+    }
+    return (int)(length / 2);
+}
+
+static int sha256_file(const char *path, uint8_t out[32]) {
+    uint8_t buffer[8192];
+    FILE *stream = fopen(path, "rb");
+    if (stream == NULL) {
+        return -1;
+    }
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    if (ctx == NULL) {
+        fclose(stream);
+        return -1;
+    }
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int length = 0;
+    int ok = EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) == 1;
+    size_t got;
+    while (ok && (got = fread(buffer, 1, sizeof(buffer), stream)) > 0) {
+        ok = EVP_DigestUpdate(ctx, buffer, got) == 1;
+    }
+    if (ok && ferror(stream) == 0 && EVP_DigestFinal_ex(ctx, digest, &length) == 1) {
+        memcpy(out, digest, 32);
+    } else {
+        ok = 0;
+    }
+    EVP_MD_CTX_free(ctx);
+    fclose(stream);
+    return ok ? 0 : -1;
+}
+
+static int compute_bind_digest(const char *nonce_hex, const char *guest, const char *ak_name_hex,
+                               const char *quote_path, uint8_t out[32]) {
+    uint8_t nonce[32];
+    uint8_t ak_name[34];
+    int nonce_len = decode_hex(nonce_hex, nonce, sizeof(nonce));
+    int name_len = decode_hex(ak_name_hex, ak_name, sizeof(ak_name));
+    /* Fixed 32-byte nonce, and a 34-byte SHA-256 TPM name (hashAlg 0x000B + digest). */
+    if (nonce_len != 32 || name_len != 34 || ak_name[0] != 0x00 || ak_name[1] != 0x0b ||
+        !valid_guest_id(guest)) {
+        return -1;
+    }
+    size_t guest_len = strlen(guest);
+    if (guest_len > UINT16_MAX) {
+        return -1;
+    }
+    uint8_t quote_hash[32];
+    if (sha256_file(quote_path, quote_hash) != 0) {
+        return -1;
+    }
+    uint8_t guest_len_be[2] = {(uint8_t)(guest_len >> 8), (uint8_t)(guest_len & 0xff)};
+    uint8_t name_len_be[2] = {(uint8_t)(name_len >> 8), (uint8_t)(name_len & 0xff)};
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    if (ctx == NULL) {
+        return -1;
+    }
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int length = 0;
+    int ok = EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) == 1;
+    ok = ok && EVP_DigestUpdate(ctx, BIND_LABEL, strlen(BIND_LABEL) + 1) == 1;
+    ok = ok && EVP_DigestUpdate(ctx, nonce, 32) == 1;
+    ok = ok && EVP_DigestUpdate(ctx, guest_len_be, sizeof(guest_len_be)) == 1;
+    ok = ok && EVP_DigestUpdate(ctx, guest, guest_len) == 1;
+    ok = ok && EVP_DigestUpdate(ctx, name_len_be, sizeof(name_len_be)) == 1;
+    ok = ok && EVP_DigestUpdate(ctx, ak_name, 34) == 1;
+    ok = ok && EVP_DigestUpdate(ctx, quote_hash, sizeof(quote_hash)) == 1;
+    ok = ok && EVP_DigestFinal_ex(ctx, digest, &length) == 1;
+    EVP_MD_CTX_free(ctx);
+    if (!ok || length < 32) {
+        return -1;
+    }
+    memcpy(out, digest, 32);
+    return 0;
+}
+
+/* SHA256("signet-vtpm-bind-v2\0" || nonce(32) || u16(len guest_id) || guest_id ||
+ *        u16(len ak_name) || ak_name(34) || sha256(quote.msg)). */
+static int bind_quote(const char *nonce_hex, const char *guest, const char *ak_name_hex,
+                      const char *quote_path) {
+    uint8_t digest[32];
+    if (compute_bind_digest(nonce_hex, guest, ak_name_hex, quote_path, digest) != 0) {
+        return -1;
+    }
+    for (unsigned int i = 0; i < 32; i++) {
+        printf("%02x", digest[i]);
+    }
+    printf("\n");
+    return 0;
+}
 
 static uint32_t be32(const uint8_t *p) {
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
@@ -528,6 +762,16 @@ static TSS2_RC create_sealed_key(ESYS_CONTEXT *esys, ESYS_TR parent, const char 
     key_template.publicArea.objectAttributes = TPMA_OBJECT_FIXEDTPM | TPMA_OBJECT_FIXEDPARENT |
         TPMA_OBJECT_USERWITHAUTH | TPMA_OBJECT_NODA;
     key_template.publicArea.parameters.keyedHashDetail.scheme.scheme = TPM2_ALG_NULL;
+    fill_pcr_selection(&pcrs);
+    if (host_pcr_count > 0) {
+        rc = build_policy_digest(esys, &pcrs, &key_template.publicArea.authPolicy);
+        if (rc != TSS2_RC_SUCCESS) {
+            goto done;
+        }
+        /* Policy only: with userWithAuth set, an empty-password session would unseal
+         * the key without satisfying the PCR policy. */
+        key_template.publicArea.objectAttributes &= ~TPMA_OBJECT_USERWITHAUTH;
+    }
     rc = encrypted_session(esys, parent, TPMA_SESSION_DECRYPT | TPMA_SESSION_ENCRYPT, &session);
     if (rc == TSS2_RC_SUCCESS) {
         rc = Esys_Create(esys, parent, session, ESYS_TR_NONE, ESYS_TR_NONE, &sensitive,
@@ -603,7 +847,11 @@ static int unseal_state_key(int provision) {
         rc = Esys_Load(host_esys, parent, ESYS_TR_PASSWORD, ESYS_TR_NONE, ESYS_TR_NONE,
                        &private_key, &public_key, &object);
     }
-    if (rc == TSS2_RC_SUCCESS) {
+    if (rc == TSS2_RC_SUCCESS && host_pcr_count > 0) {
+        TPML_PCR_SELECTION policy_pcrs = {0};
+        fill_pcr_selection(&policy_pcrs);
+        rc = start_policy_session(host_esys, parent, &policy_pcrs, &session);
+    } else if (rc == TSS2_RC_SUCCESS) {
         rc = encrypted_session(host_esys, parent, TPMA_SESSION_ENCRYPT, &session);
     }
     if (rc == TSS2_RC_SUCCESS) {
@@ -611,7 +859,7 @@ static int unseal_state_key(int provision) {
     }
     if (rc == TSS2_RC_SUCCESS && unsealed != NULL && unsealed->size == HOST_KEY_SIZE) {
         memcpy(state_key, unsealed->buffer, HOST_KEY_SIZE);
-    } else {
+    } else if (rc == TSS2_RC_SUCCESS) {
         rc = TSS2_TCTI_RC_GENERAL_FAILURE;
     }
     if (unsealed != NULL) {
@@ -629,6 +877,9 @@ static int unseal_state_key(int provision) {
     }
     OPENSSL_cleanse(blob, sizeof(blob));
     OPENSSL_cleanse(&private_key, sizeof(private_key));
+    if (rc != TSS2_RC_SUCCESS) {
+        fprintf(stderr, "vtpmd: host key unseal failed rc=0x%x\n", (unsigned)rc);
+    }
     return rc == TSS2_RC_SUCCESS ? 0 : -1;
 }
 
@@ -745,8 +996,8 @@ static int valid_guest_id(const char *id) {
         return 0;
     }
     for (size_t i = 0; i < n; i++) {
-        if (!((id[i] >= 'a' && id[i] <= 'z') || (id[i] >= 'A' && id[i] <= 'Z') ||
-              (id[i] >= '0' && id[i] <= '9') || id[i] == '-' || id[i] == '_' || id[i] == '.')) {
+        if (!((id[i] >= 'a' && id[i] <= 'z') || (id[i] >= '0' && id[i] <= '9') ||
+              id[i] == '-')) {
             return 0;
         }
     }
@@ -928,6 +1179,14 @@ done:
 }
 
 int main(int argc, char **argv) {
+    if (argc >= 2 && strcmp(argv[1], "--bind-quote") == 0) {
+        if (argc != 6) {
+            fputs("usage: vtpmd --bind-quote <nonce-hex> <guest-id> <ak-name-hex> <quote-file>\n",
+                  stderr);
+            return 2;
+        }
+        return bind_quote(argv[2], argv[3], argv[4], argv[5]) == 0 ? 0 : 1;
+    }
     const char *host_tpm = NULL;
     const char *socket_path = NULL;
     const char *directory = NULL;
@@ -935,7 +1194,8 @@ int main(int argc, char **argv) {
     uint32_t nv_index = 0;
     int provision = 0;
     const char *usage = "usage: vtpmd --host-tpm device:/dev/tpm0|tcp:IPv4:port --state-dir path "
-        "--guest-id id --socket path --nv-index index --pid-file path [--provision yes]\n";
+        "--guest-id id --socket path --nv-index index --pid-file path "
+        "[--provision yes] [--host-pcr-policy 8,9,10]\n";
     if ((argc - 1) % 2 != 0) {
         fputs(usage, stderr);
         return 2;
@@ -965,6 +1225,11 @@ int main(int argc, char **argv) {
             nv_index = (uint32_t)value;
         } else if (strcmp(argv[i], "--provision") == 0 && strcmp(argv[i + 1], "yes") == 0) {
             provision = 1;
+        } else if (strcmp(argv[i], "--host-pcr-policy") == 0) {
+            if (parse_pcr_list(argv[i + 1]) != 0) {
+                fprintf(stderr, "vtpmd: invalid host PCR policy %s\n", argv[i + 1]);
+                return 2;
+            }
         } else if (strcmp(argv[i], "--pid-file") == 0) {
             pid_file = argv[i + 1];
         } else {
