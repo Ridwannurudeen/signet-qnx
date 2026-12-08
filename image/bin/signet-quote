@@ -5,9 +5,15 @@
 set -e
 export TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-device:/dev/tpm0}
 [ -f "$1" ] && [ -n "$2" ] || { echo "usage: signet-quote nonce-hex-file outdir"; exit 2; }
-PCRS=${3:-$(cat /system/etc/signet/pcrs)}
+if [ "$#" -ge 3 ]; then
+    PCRS=$3
+else
+    PCRS=$(cat /system/etc/signet/pcrs) || exit 1
+fi
 selection=${PCRS#sha256:}
 previous=0
+quoted=
+file_pcr=no
 case $PCRS in sha256:*) ;; *) selection=invalid ;; esac
 while :; do
     pcr=${selection%%,*}
@@ -16,10 +22,18 @@ while :; do
     esac
     [ "$pcr" -gt "$previous" ] || { echo "signet-quote: unsupported PCR selection" >&2; exit 2; }
     previous=$pcr
+    if [ "$pcr" != 11 ]; then
+        quoted=${quoted:+$quoted,}$pcr
+        if [ "$pcr" != 4 ]; then file_pcr=yes; fi
+    fi
     [ "$selection" != "$pcr" ] || break
     selection=${selection#*,}
 done
 [ "$previous" -ge 8 ] || { echo "signet-quote: unsupported PCR selection" >&2; exit 2; }
+if [ "$#" -lt 3 ]; then
+    [ "$file_pcr" = yes ] || { echo "signet-quote: no file PCRs in selection" >&2; exit 2; }
+    PCRS=sha256:$quoted
+fi
 active=a
 if [ -e /data/signet/active ] || [ -L /data/signet/active ]; then
     active=$(cat /data/signet/active/generation)

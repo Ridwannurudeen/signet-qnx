@@ -7,7 +7,16 @@ commit. It does not invoke `host/demo.sh`, `host/demo-vtpm.sh`, `host/vtpm-trial
 or any build/boot helper. `host/capture-evidence.sh` is the producer: it runs those
 demos on a VM, keeps each phase's files apart, and then runs this tool.
 
-Three profiles are supported, one per bundle, all verified by the same tool:
+Three profiles are supported, one per bundle, all verified by the same tool. The
+event logs `signet-measure` writes in this release carry the header line
+`# signet-eventlog-v2` and bind each path into the extended value; see
+[the event log versions](measurement.md#event-log-versions-and-per-file-diagnostics).
+The tool accepts a v2 log (header first, then one canonical line per measurement) and a
+v1 log (no header), reads the version from the log, and passes `--log-format 2` to the
+pinned `signet-verify` for `reference` and `verify` when the log is v2. The recorded
+transcripts in `checks.json` therefore show the flag, and a header that is removed or
+added fails the replay against the PCRs. v1 stays supported for bundles captured from
+older commits, whose pinned verifier has no `--log-format`.
 
 | Profile | PCRs | Phases | Produced from |
 |---|---|---|---|
@@ -127,8 +136,9 @@ Offline verification checks that quotes answer the recorded, distinct challenges
 It cannot establish when those challenges were generated or historical freshness.
 For the baseline and firmware profiles, the ordered PCR9 path sequence must
 match the pinned source measurement manifest before a changed digest is
-identified as the controller measurement. Paths themselves are not in the
-signed PCR digest. This attribution still depends on the trusted source
+identified as the controller measurement. In a v1 bundle the paths themselves are not in
+the signed PCR digest. In a v2 bundle each path is hashed into its extended digest, so a
+changed path changes the signed digest. This attribution still depends on the trusted source
 inventory, accepted reference and correctly executed measurement procedure;
 the bundle does not authenticate a filesystem path independently of that chain.
 
@@ -311,7 +321,7 @@ reference.
 | `ak.pem` | Guest-emitted attestation public key |
 | `expected.pcrs` | Host-predicted reference, 96 raw bytes in order 8/9/10 |
 | `pcrs.bin` | Guest-emitted live PCR read, 8/9/10 |
-| `eventlog` | Guest `signet-measure` log of the four source-defined entries |
+| `eventlog` | Guest `signet-measure` log (v2: header line, then the four source-defined entries) |
 | `quote.msg`, `quote.sig`, `nonce.hex` | The quote over the nonce built into the inner image |
 
 The guest must measure exactly `devc-tpm` (PCR 8), `libtss2-tcti-device.so.0`
@@ -420,7 +430,8 @@ on another host.
 All profiles fail closed: only exactly 0 is a pass. Each phase's `pcrs.bin` and
 `release.pcrs` must be exactly the profile's PCR byte count; quotes must select
 exactly the profile's PCR set with a canonical three-byte bitmap and no trailing
-bytes; nonces must be 32-byte lowercase hex; event logs must be canonical and
+bytes; nonces must be 32-byte lowercase hex; event logs must be canonical (for v2, the
+exact header line first) and
 the PCR 9 inventory (baseline/firmware) or the vTPM guest inventory must match
 the pinned source.
 

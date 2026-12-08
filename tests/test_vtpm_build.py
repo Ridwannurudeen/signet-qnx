@@ -97,11 +97,20 @@ class VtpmBuildTests(unittest.TestCase):
             self.assertIn(f"[perms=0555] {name}={path}\n", text)
             if not name.endswith(".sh"):
                 self.assertEqual(path.read_text(), "aarch64le:" + name)
-            values[pcr] = hashlib.sha256(values[pcr] + hashlib.sha256(path.read_bytes()).digest()).digest()
+            # Event log v2: the extended value binds the guest path to the file digest.
+            digest = hashlib.sha256(path.read_bytes()).digest()
+            extended = hashlib.sha256(b"signet-file-v1\x00" + f"/proc/boot/{name}".encode()
+                                      + b"\x00" + digest).digest()
+            values[pcr] = hashlib.sha256(values[pcr] + extended).digest()
         self.assertEqual((self.work / "expected.pcrs").read_bytes(), b"".join(values.values()))
         self.assertEqual((self.work / "vtpm-measure.list").read_text(),
                          "".join(f"{pcr} /proc/boot/{name}\n" for pcr, name in manifest))
         self.assertNotIn("vtpm-debug", text)
+
+    def test_demo_replays_and_verifies_the_v2_log(self):
+        demo = (REPO / "host/demo-vtpm.sh").read_text()
+        for command in ("reference", "verify"):
+            self.assertIn(f'signet-verify" {command} --log-format 2 ', demo)
 
 
 if __name__ == "__main__":

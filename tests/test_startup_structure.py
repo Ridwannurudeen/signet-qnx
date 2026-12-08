@@ -34,6 +34,11 @@ import time
 
 name = Path(sys.argv[0]).name
 root = Path(os.environ["SIGNET_TEST_STATE"])
+if name == "on":
+    args = sys.argv[1:]
+    while args[0] in ("-T", "-u"):
+        args = args[2:]
+    os.execvp(args[0], args)
 if name == "tabrm" and not (root / "gate").exists():
     sys.exit(90)
 if name == "waitfor":
@@ -60,8 +65,9 @@ class StartupStructureTests(unittest.TestCase):
     """
 
     def test_generated_startup_retains_previous_structure_and_continues_after_gate(self):
-        for arch, mode in (("x86_64", "bios"), ("x86_64", "uefi"),
-                           ("aarch64le", "raw"), ("aarch64le", "uefi")):
+        for arch, mode, secpol in (("x86_64", "bios", "no"), ("x86_64", "uefi", "no"),
+                                   ("aarch64le", "raw", "no"), ("aarch64le", "uefi", "no"),
+                                   ("x86_64", "bios", "secure"), ("x86_64", "uefi", "secure")):
             for gate_status in (0, 1):
                 with self.subTest(arch=arch, mode=mode, gate_status=gate_status), \
                         tempfile.TemporaryDirectory() as directory:
@@ -74,7 +80,7 @@ class StartupStructureTests(unittest.TestCase):
                     generator = tools / "mkqnximage"
                     generator.write_text(IMAGE_GENERATOR)
                     generator.chmod(0o755)
-                    commands = ["signet-test-before", "devc-tpm", "signet-tpm",
+                    commands = ["signet-test-before", "devc-tpm", "signet-tpm", "on",
                                 "signet-measure", "signet-gate", "tabrm", "waitfor",
                                 "signet-test-after"]
                     for name in commands:
@@ -88,6 +94,7 @@ class StartupStructureTests(unittest.TestCase):
                                SIGNET_VM=str(root / "vm"), SIGNET_PORT="2232",
                                SIGNET_WORK=str(root / "work"), SIGNET_ARCH=arch,
                                SIGNET_BOOT_MODE=mode, SIGNET_TPM_BASE="0xc000000",
+                               SIGNET_SECPOL=secpol,
                                SIGNET_TEST_STATE=str(root),
                                SIGNET_TEST_WRAPPER_LOG=str(root / "wrapper"),
                                SIGNET_TEST_GATE_STATUS=str(gate_status))
@@ -120,6 +127,13 @@ class StartupStructureTests(unittest.TestCase):
                         expected.append("signet-tpm tpm2_startup -c")
                     expected += PREVIOUS_COMMANDS[3:] + [PREVIOUS_COMMANDS[1] + " &",
                                                         PREVIOUS_COMMANDS[2], "signet-test-after"]
+                    if secpol == "secure":
+                        expected = [line.replace("devc-tpm", "on -T devc_tpm_t -u 70:70 devc-tpm", 1)
+                                    if line == "devc-tpm" else
+                                    "on -T signet_measure_t " + line if line.startswith("signet-measure ") else
+                                    "SIGNET_SECPOL=secure on -T signet_gate_t " + line if line.startswith("signet-gate ") else
+                                    "on -T tabrm_t " + line if line.startswith("tabrm ") else line
+                                    for line in expected]
                     self.assertEqual(lines, expected)
                     result = subprocess.run(["sh", str(startup)], env=env,
                                             capture_output=True, text=True, timeout=10)

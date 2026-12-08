@@ -11,6 +11,7 @@
 #define CRB_LOC_STS 0x0C
 #define CRB_CTRL_REQ 0x40
 #define CRB_CTRL_STS 0x44
+#define CRB_CTRL_CANCEL 0x48
 #define CRB_CTRL_START 0x4C
 #define CRB_CTRL_CMD_SIZE 0x58
 #define CRB_CTRL_CMD_LADDR 0x5C
@@ -28,6 +29,7 @@
 
 #define TIMEOUT_LOCALITY_MS 750
 #define TIMEOUT_READY_MS 2000
+#define TIMEOUT_CANCEL_MS 1000
 
 static uint32_t r32(struct tpm *t, unsigned off) {
     return *(volatile uint32_t *)(t->regs + off);
@@ -43,13 +45,36 @@ static int wait_reg(struct tpm *t, unsigned off, uint32_t mask, uint32_t want, u
     if (end > t->deadline) {
         end = t->deadline;
     }
-    while ((r32(t, off) & mask) != want) {
-        if (tpm_now_ms() > end) {
+    for (;;) {
+        if (tpm_cancelled(t)) {
+            return EINTR;
+        }
+        if ((r32(t, off) & mask) == want) {
+            return 0;
+        }
+        if (tpm_now_ms() >= end) {
             return ETIMEDOUT;
         }
         tpm_pause();
     }
-    return 0;
+}
+
+/*
+ * Aborts a started command: set Cancel, wait for the TPM to
+ * clear Start, then clear Cancel. The client has already gone, so this wait ignores
+ * cancellation and the exchange deadline. If Start never clears, Cancel is left set
+ * and the next command reports EBUSY instead of racing the TPM.
+ */
+static void crb_cancel(struct tpm *t) {
+    w32(t, CRB_CTRL_CANCEL, 1);
+    uint64_t end = tpm_now_ms() + TIMEOUT_CANCEL_MS;
+    while (r32(t, CRB_CTRL_START) & 1) {
+        if (tpm_now_ms() >= end) {
+            return;
+        }
+        tpm_pause();
+    }
+    w32(t, CRB_CTRL_CANCEL, 0);
 }
 
 static int exchange(struct tpm *t, const uint8_t *cmd, size_t len, uint8_t *rsp, size_t rsp_max,
@@ -57,17 +82,26 @@ static int exchange(struct tpm *t, const uint8_t *cmd, size_t len, uint8_t *rsp,
     if (len > t->cmd_size) {
         return E2BIG;
     }
+    if (r32(t, CRB_CTRL_START) & 1) {
+        return EBUSY;
+    }
+    w32(t, CRB_CTRL_CANCEL, 0);
     w32(t, CRB_CTRL_REQ, CTRL_REQ_CMD_READY);
-    if (wait_reg(t, CRB_CTRL_REQ, CTRL_REQ_CMD_READY, 0, TIMEOUT_READY_MS) ||
-        wait_reg(t, CRB_CTRL_STS, CTRL_STS_IDLE, 0, TIMEOUT_READY_MS)) {
-        return ETIMEDOUT;
+    int err = wait_reg(t, CRB_CTRL_REQ, CTRL_REQ_CMD_READY, 0, TIMEOUT_READY_MS);
+    if (err == 0) {
+        err = wait_reg(t, CRB_CTRL_STS, CTRL_STS_IDLE, 0, TIMEOUT_READY_MS);
+    }
+    if (err != 0) {
+        return err;
     }
     for (size_t i = 0; i < len; i++) {
         t->cmd_buf[i] = cmd[i];
     }
     w32(t, CRB_CTRL_START, 1);
-    if (wait_reg(t, CRB_CTRL_START, 1, 0, TPM_COMMAND_TIMEOUT_MS)) {
-        return ETIMEDOUT;
+    err = wait_reg(t, CRB_CTRL_START, 1, 0, TPM_COMMAND_TIMEOUT_MS);
+    if (err != 0) {
+        crb_cancel(t);
+        return err;
     }
     if (r32(t, CRB_CTRL_STS) & CTRL_STS_ERROR) {
         return EIO;
@@ -91,12 +125,13 @@ static int exchange(struct tpm *t, const uint8_t *cmd, size_t len, uint8_t *rsp,
 static int crb_transmit(struct tpm *t, const uint8_t *cmd, size_t len, uint8_t *rsp, size_t rsp_max,
                         size_t *rsp_len) {
     t->deadline = tpm_now_ms() + TPM_COMMAND_TIMEOUT_MS;
+    *rsp_len = 0;
     w32(t, CRB_LOC_CTRL, LOC_CTRL_REQUEST);
-    if (wait_reg(t, CRB_LOC_STS, LOC_STS_GRANTED, LOC_STS_GRANTED, TIMEOUT_LOCALITY_MS)) {
-        return ETIMEDOUT;
+    int err = wait_reg(t, CRB_LOC_STS, LOC_STS_GRANTED, LOC_STS_GRANTED, TIMEOUT_LOCALITY_MS);
+    if (err == 0) {
+        err = exchange(t, cmd, len, rsp, rsp_max, rsp_len);
+        w32(t, CRB_CTRL_REQ, CTRL_REQ_GO_IDLE);
     }
-    int err = exchange(t, cmd, len, rsp, rsp_max, rsp_len);
-    w32(t, CRB_CTRL_REQ, CTRL_REQ_GO_IDLE);
     w32(t, CRB_LOC_CTRL, LOC_CTRL_RELINQUISH);
     return err;
 }

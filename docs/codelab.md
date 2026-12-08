@@ -12,7 +12,8 @@ Steps 1-2 are setup; steps 3-10 are the lab. Run the commands in a bash shell on
 host, from the repository root. Commands sent through ssh run on the guest. Keep the same
 host shell open so the lab directory stays set.
 
-This lab uses the default x86_64 BIOS path and PCRs 8,9,10. Its kernel image is outside
+This lab uses the default x86_64 BIOS path. It quotes PCRs 8,9,10 and seals to 8,9,10,11,
+where PCR 11 is the gate's boot-window register. Its kernel image is outside
 that user-space measurement chain. The x86_64 UEFI follow-on at the end adds firmware's
 measurement of the kernel and complete IFS into PCR 4.
 
@@ -63,7 +64,13 @@ bash host/run-vm.sh
 `make` cross-compiles the QNX binaries with `qcc -Vgcc_ntox86_64` into `build/x86_64/`.
 `image/build-image.sh` copies them, plus the SDP's TCG stack, into a `mkqnximage` image.
 The tool runner `signet-tpm` lives in the IFS at `/proc/boot/signet-tpm`, which PCR 8
-measures without changing the legacy PCR 10 manifest paths.
+measures.
+
+On x86_64, `build-image.sh` enforces the Signet security policy by default. Root is then
+denied `/dev/tpm0`, and shared clients use `tabrm:/dev/tpmrm0`. The commands below that
+read the TPM as root through `device:/dev/tpm0` were written for an image without a
+policy; build that image with `SIGNET_SECPOL=no bash image/build-image.sh` to follow them
+as written.
 
 Check what the boot did:
 
@@ -190,10 +197,11 @@ The measurement manifest is `/system/etc/signet/measure.list`:
 10 /system/etc/signet/measure.list
 ```
 
-For each file, `src/measure/signet-measure.c` hashes the bytes and extends the PCR:
+For each file, `src/measure/signet-measure.c` hashes the bytes and extends the PCR with a
+digest that also binds the file's path:
 
 ```
-PCR_new = SHA256(PCR_old || SHA256(file))
+PCR_new = SHA256(PCR_old || SHA256("signet-file-v1" 0x00 path 0x00 SHA256(file)))
 ```
 
 and appends `<pcr> <digest> <path>` to `/dev/shmem/signet-eventlog`. Look at it:
@@ -236,9 +244,12 @@ produces.
 ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_pcrread -o /tmp/pcrs.bin sha256:8,9,10'
 scp -P 2226 root@127.0.0.1:/dev/shmem/signet-eventlog "$LAB/"
 scp -P 2226 root@127.0.0.1:/tmp/pcrs.bin "$LAB/"
-python3 host/signet-verify reference --eventlog "$LAB/signet-eventlog" \
+python3 host/signet-verify reference --log-format 2 --eventlog "$LAB/signet-eventlog" \
     --pcrs "$LAB/pcrs.bin" -o "$LAB/reference.pcrs"
 ```
+
+`--log-format 2` pins the replay to the path-bound log format that `signet-measure` writes;
+the verifier rejects a log whose header declares another version.
 
 `signet-verify reference` replays the log and refuses to write the file unless the replay
 equals what the guest's `tpm2_pcrread` reported. That file is the release reference: the
@@ -247,7 +258,9 @@ three 32-byte PCR values this image is supposed to boot into.
 ## Step 8. Seal a secret to that measurement
 
 ```bash
-scp -P 2226 "$LAB/reference.pcrs" root@127.0.0.1:/tmp/signet-reference.pcrs
+cat "$LAB/reference.pcrs" > "$LAB/seal-reference.pcrs"
+head -c 32 /dev/zero >> "$LAB/seal-reference.pcrs"
+scp -P 2226 "$LAB/seal-reference.pcrs" root@127.0.0.1:/tmp/signet-reference.pcrs
 ssh -p 2226 root@127.0.0.1 'signet-provision /tmp/signet-reference.pcrs /tmp/signet-prov'
 scp -P 2226 root@127.0.0.1:/tmp/signet-prov/ak.pem "$LAB/"
 ```
@@ -256,10 +269,15 @@ The script is a short, readable sequence of `tpm2-tools` calls:
 
 1. an ECC P-256 storage key (SRK) in the owner hierarchy, made persistent;
 2. an endorsement key and an RSA-2048 attestation key (AK) under it, made persistent;
-3. 32 random bytes, sealed to a policy over PCRs 8, 9 and 10 of the reference;
+3. 32 random bytes, sealed to a policy over PCRs 8, 9, 10 and 11 of the reference;
 4. `ak.pem` written out, so the verifier outside the machine can check signatures.
 
-The policy is the hinge: `tpm2_createpolicy --policy-pcr -l sha256:8,9,10 -f reference.pcrs`
+PCR 11 is the boot window. The sealing reference is the 96 bytes for PCRs 8, 9 and 10
+followed by 32 zero bytes for PCR 11, which is its value until `signet-gate` releases the
+key; `signet-provision` refuses a reference without PCR 11 or with a non-zero value there.
+The quote in step 9 leaves PCR 11 out.
+
+The policy is the hinge: `tpm2_createpolicy --policy-pcr -l sha256:8,9,10,11 -f seal-reference.pcrs`
 turns the reference PCR values into a policy digest, and `tpm2_create -L` binds the sealed
 object to it. The TPM will only release the secret to a session that has proved those exact
 PCR values.
@@ -283,7 +301,7 @@ ssh -p 2226 root@127.0.0.1 'signet-quote /tmp/nonce.hex /tmp/quote'
 scp -P 2226 root@127.0.0.1:/tmp/quote/quote.msg "$LAB/"
 scp -P 2226 root@127.0.0.1:/tmp/quote/quote.sig "$LAB/"
 scp -P 2226 root@127.0.0.1:/tmp/quote/eventlog "$LAB/"
-python3 host/signet-verify verify --ak "$LAB/ak.pem" --nonce-file "$LAB/nonce.hex" \
+python3 host/signet-verify verify --log-format 2 --ak "$LAB/ak.pem" --nonce-file "$LAB/nonce.hex" \
     --quote "$LAB/quote.msg" --sig "$LAB/quote.sig" --eventlog "$LAB/eventlog" \
     --expected "$LAB/reference.pcrs"
 ```
@@ -322,7 +340,7 @@ separate file, so it cannot replace the values the secret was sealed to:
 ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_pcrread -o /tmp/pcrs.bin sha256:8,9,10'
 scp -P 2226 root@127.0.0.1:/dev/shmem/signet-eventlog "$LAB/"
 scp -P 2226 root@127.0.0.1:/tmp/pcrs.bin "$LAB/"
-python3 host/signet-verify reference --eventlog "$LAB/signet-eventlog" \
+python3 host/signet-verify reference --log-format 2 --eventlog "$LAB/signet-eventlog" \
     --pcrs "$LAB/pcrs.bin" -o "$LAB/tampered.pcrs"
 grep 'signet-gate:' ~/vm-signet/output/serial.log
 ```
@@ -374,7 +392,7 @@ SIGNET_VM=$HOME/vm-signet-uefi SIGNET_WORK=$HOME/signet-demo-uefi SIGNET_PORT=22
 SIGNET_VM=$HOME/vm-signet-uefi SIGNET_PORT=2226 bash host/stop-vm.sh
 ```
 
-This selects x86_64 UEFI, quotes and seals PCRs 4,8,9,10, and flips an ELF header padding
+This selects x86_64 UEFI, quotes PCRs 4,8,9,10, seals to 4,8,9,10,11, and flips an ELF header padding
 byte inside `procnto-smp-instr` in the firmware-measured EFI application. The kernel is
 excluded from PCR 8; the trial requires PCRs 8-10 to equal the release and PCR 4 alone to
 change before checking rejection and gate refusal. The host predicts PCR 4 from its

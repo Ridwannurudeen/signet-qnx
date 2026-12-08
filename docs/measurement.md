@@ -11,7 +11,8 @@ the result does and does not prove.
 | 4 | firmware | on the configured UEFI paths, the EFI application containing the kernel and complete IFS; included in the quote and seal |
 | 8 | Signet | the boot image: every regular file in `/proc/boot`, by name |
 | 9 | Signet | the code that holds and uses the TPM: driver, TCTI, broker modules, the SDP TSS libraries, measurement, gate, controller |
-| 10 | Signet | configuration and policy: the manifest, the broker config, the boot script |
+| 10 | Signet | configuration and policy: the manifest, the broker config, the boot script; with `SIGNET_SECPOL=secure`, the compiled policy |
+| 11 | Signet gate | the boot window: zero until `signet-gate` releases the key, then extended once (section 4). Sealed to as zero; never quoted |
 | 16-23 | firmware/debug | untouched |
 | 17-22 | DRTM | reset to all ones on this TPM; untouched |
 
@@ -30,11 +31,14 @@ application. The default BIOS path uses PCRs 8,9,10 and leaves the kernel uncove
 ```
 
 A path that names a directory stands for every regular file in it, in `strcmp` name order.
-A line starting with `!` excludes one exact path. For every file the tool:
+A line starting with `!` excludes one exact path. PCRs 8-15 are accepted, except PCR 11,
+which belongs to the gate and is rejected in a manifest. For every file the tool:
 
-1. computes SHA-256 over the file's bytes,
-2. extends that digest into the PCR with `TPM2_PCR_Extend` (SHA-256 bank),
-3. appends `<pcr> <hex digest> <path>` to the event log.
+1. computes SHA-256 over the file's bytes, `d`,
+2. extends `SHA256("signet-file-v1" || 0x00 || path || 0x00 || d)` into the PCR with
+   `TPM2_PCR_Extend` (SHA-256 bank), which binds the path into the PCR,
+3. appends `<pcr> <hex d> <path>` to the event log, after a first line
+   `# signet-eventlog-v2`.
 
 The log line is written after the extend succeeds, so the log can never claim a measurement
 the PCRs do not hold. Any unreadable file stops the run with a non-zero status: the PCRs
@@ -44,13 +48,46 @@ direction.
 The event log is `/dev/shmem/signet-eventlog`: RAM, cleared at every boot, so a log always
 belongs to exactly one boot.
 
-Signet uses `device:/dev/tpm0` so boot measurement and key release have independent TPM
-access.
+`signet-measure` and `signet-gate` use `device:/dev/tpm0` so boot measurement and key
+release have independent TPM access. Images built with the security policy differ for root's
+own tools; see below.
 
-The legacy image keeps the previous release's manifest byte for byte, including its
-PCR 10 paths.
-Only the UEFI image builder appends `/system/etc/signet/pcrs` to PCR 10; adding
-the policy-selection file therefore does not change the legacy measurement list.
+### Security policy and driver confinement (x86_64)
+
+`image/build-image.sh` builds x86_64 images with the Signet security policy
+(`image/secpol/signet.policy`, `SIGNET_SECPOL=secure`) unless `SIGNET_SECPOL` says
+otherwise (`open` or `no`); aarch64 images are built without a policy. With the policy,
+`devc-tpm` runs as uid 70 in type `devc_tpm_t`, and only `signet_measure_t`,
+`signet_gate_t` and `tabrm_t` may connect to it. Root's open of `/dev/tpm0` fails with
+`EPERM`, and root's profile selects the broker at `tabrm:/dev/tpmrm0`, so provisioning and
+quoting run through it. After mapping the
+TPM registers the driver drops and locks the `mem_phys`, `io` and `pathspace` abilities.
+When it runs polled (CRB, or TIS without `-q`) it also drops and locks `interrupt`; with
+`-q 5` it keeps interrupt 5 and locks it. The policy lets the driver map only the TPM register
+page `0xfed40000-0xfed40fff` and attach only interrupt 5, which fits QEMU's TIS
+device. The gate starts the controller as `signet_controller_t` when a policy is present.
+
+Two limits remain. The policy keeps the `qconn_t` type that open-mode policy generation
+produced for the SDP's `qconn` debug agent. It allows `xprocess_debug:29` and
+`xprocess_mem_read:29` for that type, and attaching `/dev/profiler`. It was kept because
+removing it was not tested on a VM. Second, the gate writes the unsealed 32-byte key to a
+mode-0600 file `/dev/shmem/signet-unseal.XXXXXX`, and the file exists while the gate extends
+PCR 11 and flushes its TPM session. The gate then opens it on descriptor 3, unlinks it and
+streams the key to the controller over an anonymous pipe (`--key-fd 0`). A `SIGKILL` in that
+window leaves the file behind, and root can read it while it exists.
+
+The policy also contains rules that follow QEMU's x86_64 layout and may need to change on
+other platforms: the UEFI virtio network register page `0x81081000-0x81081fff`, three GPT
+partition device nodes, and entropy access for root sessions.
+
+The driver reads TIS interrupt 5 only when started with `-q 5` (build the image with
+`SIGNET_TPM_IRQ=5`). The default image runs the driver polled. A TIS driver started with
+`-q` falls back to polling if the first command sees no interrupt. CRB is always polled.
+
+The manifest `image/etc/signet/measure.list` measures `/system/etc/signet/pcrs` into PCR 10
+on every image, and the x86_64 builder appends `10 /proc/boot/secpol.bin` to its copy of the
+manifest by default (`SIGNET_SECPOL=secure`). Adding the policy-selection file therefore
+changes the PCR 10 inventory of the previous release's image.
 PCR 9 changes when `signet-measure` or other measured Signet code changes.
 PCR 8 also changes because `signet-tpm` is installed in `/proc/boot`, and PCR 10 changes
 with the boot script's direct-device ordering and the broker's foreground configuration.
@@ -59,15 +96,17 @@ image; generate and provision the reference from the exact release being verifie
 
 ### TPM access and boot order
 
-`devc-tpm` starts first. Measurement, provisioning, the gate and quoting use
-`device:/dev/tpm0`. Provisioning and the gate track and flush their own sessions and
+`devc-tpm` starts first. Measurement and the gate use `device:/dev/tpm0`. On images without
+the policy, provisioning and quoting use it too; with the policy, root's profile sends them
+through the broker at `/dev/tpmrm0`. Provisioning and the gate track and flush their own sessions and
 transient objects; measurement and quoting allocate neither. An uncatchable kill
 between allocation and recording a handle can require manual recovery.
 Boot measures the image, runs the gate, then starts `tabrm` for third-party
 clients on `/dev/tpmrm0`; the gate does not require the broker.
 
-The gate reserves `/dev/shmem/signet-key` for the controller handoff; run one
-key-release workflow at a time, through controller exit. Provisioning serializes
+The gate hands the key to the controller over an anonymous pipe on its standard input and
+does not use a fixed path for it (see the limits above for the short-lived temporary file).
+Run one key-release workflow at a time, through controller exit. Provisioning serializes
 its replacements and checks persistent objects against retained public enrollment
 receipts before eviction. Other administrators must not reassign those slots
 during a replacement.
@@ -79,7 +118,8 @@ PCR extend is not associative and order matters. The verifier reproduces it exac
 ```
 pcr[p] = 00..00                       (32 zero bytes)
 for each log line (p, d, path) in order:
-    pcr[p] = SHA256(pcr[p] || d)
+    pcr[p] = SHA256(pcr[p] || e)      e = d            (log format 1)
+                                      e = SHA256("signet-file-v1" 0x00 path 0x00 d)  (format 2)
 ```
 
 ### Event log versions and per-file diagnostics
@@ -90,11 +130,13 @@ instead of `d`. Moving a file's content to another path in the same PCR therefor
 the PCR, which a raw-digest replay cannot see. A log without that header is the v1 format
 and replays exactly as above. The header must precede every measurement.
 
-v2 is a verifier-side format with no producer yet: the guest image writes v1 logs only. The
-verifier pins the format (`--log-format`, default 1 and 2 on request) and rejects a log whose
-version differs, so a log cannot pick its own replay. v2 binds paths only when the verifier
-is pinned to 2; a v1 pin ignores paths. Evidence bundles (`host/verify_evidence.py`) accept
-v1 logs only.
+`signet-measure` in this release writes v2 logs. The verifier pins the format
+(`--log-format`, default 1, 2 on request) and rejects a log whose version differs, so a
+log cannot pick its own replay. v2 binds paths only when the verifier is pinned to 2; a v1
+pin ignores paths. `host/demo.sh`, `host/demo-vtpm.sh` and `host/verify_evidence.py` pass
+`--log-format 2` for v2 logs. The evidence tool still accepts v1 logs, replayed with the
+verifier pinned to the commit under test, so bundles from older commits stay verifiable.
+Pass `--log-format 2` yourself when calling `signet-verify` on a log from this release.
 
 `reference --save-eventlog FILE` keeps a copy of the log that produced the reference.
 Given that copy as `verify --reference-eventlog FILE`, a FAIL names the files behind each
@@ -155,17 +197,22 @@ The event log can measure any PCRs from 8 through 15. For a sparse selection, pa
 same explicit `--pcrs-selection` to `reference` and `verify`, for example `8,10,15`, or
 `4,15` with `--efi`. The selected PCRs must match the log and firmware input, and the
 quote must carry that exact SHA-256 selection.
-Set `/system/etc/signet/pcrs` to the full selection measured by the image, such as
-`sha256:8,9,10,11` or `sha256:4,8,9,10,11,12,13,14,15`. Provisioning, quoting and
-the gate accept ordered unique PCRs 8-15, with optional PCR 4, and use that same
-selection. A quote that omits any reference PCR fails verification.
+Set `/system/etc/signet/pcrs` to the selection the key is sealed to. Provisioning
+requires PCR 11 in it, for example `sha256:8,9,10,11` or `sha256:4,8,9,10,11,12,13,14,15`.
+Provisioning and the gate accept ordered unique PCRs 8-15 with optional PCR 4, and the gate
+satisfies the policy over this same file.
+`signet-quote` reads the same file but leaves PCR 11 out of the quote it builds, so the
+quote selection for those examples is `8,9,10` and `4,8,9,10,12,13,14,15`. The verifier
+needs the quoted PCRs to match its reference; a quote that omits any reference PCR fails
+verification.
 
 ## 4. Sealing
 
 `signet-provision` creates an RSA-2048 attestation key under an EK, then seals 32 random
-bytes to a PCR policy over SHA-256 PCRs 4,8,9,10 on UEFI, or 8,9,10 on the legacy
+bytes to a PCR policy over SHA-256 PCRs 4,8,9,10,11 on UEFI, or 8,9,10,11 on the legacy
 path, using the reference (`tpm2_createpolicy
---policy-pcr ... -f reference.pcrs`). The sealed object carries only
+--policy-pcr ... -f reference.pcrs`). The reference holds 32 zero bytes for PCR 11, and
+provisioning refuses any other value. The sealed object carries only
 `fixedtpm|fixedparent`, so it cannot be duplicated off the TPM.
 
 Re-provisioning retains the storage key and creates an inactive attestation-key and
@@ -179,6 +226,16 @@ policy; provision and quote also accept that selection as their final argument. 
 live PCRs are not the sealed ones the TPM
 returns a policy failure and the gate exits without starting the protected program. Nothing
 in the guest decides this: the check is inside the TPM.
+
+PCR 11 closes the boot window. It is zero after boot, so the policy releases the key. Right
+after a successful unseal the gate extends PCR 11 with `SHA256("signet-boot-window-closed")`.
+From then until the next boot the policy cannot be satisfied, so a second unseal fails
+with a policy failure (`0x99D`) even for root. If that extend fails, the gate does not hand
+the key to the controller. The image's `/system/etc/signet/pcrs` selects PCR 11 together
+with the file PCRs; `signet-quote` leaves PCR 11 out of the quote it builds from that
+file, because the value it holds after boot differs from the sealed zero. The window
+protects against a second release in the same boot. It does not protect a key after the
+controller has it, and a cold boot resets PCR 11.
 
 ## 5. What is excluded, and why
 

@@ -52,7 +52,20 @@ def release_efi():
 
 
 def log(entries):
-    return "".join(f"{p} {value.hex()} {path}\n" for p, value, path in entries)
+    header = "# signet-eventlog-v2\n" if getattr(entries, "version", 1) == 2 else ""
+    return header + "".join(f"{p} {value.hex()} {path}\n" for p, value, path in entries)
+
+
+def versioned(api, items, version):
+    """The entries as the pinned verifier's event log type, in the given format."""
+    entries = api["EventLog"](items)
+    entries.version = version
+    return entries
+
+
+def measurement_lines(text):
+    """The measurement lines of an event log, without the version header."""
+    return [line for line in text.splitlines() if not line.startswith("#")]
 
 
 def sign_quote(work, key, nonce, selections, pcr_digest):
@@ -103,6 +116,7 @@ def repository_setup(scratch):
 
 class Base(unittest.TestCase):
     profile = None
+    log_version = 1
 
     @classmethod
     def cli(cls, *arguments, pins=None):
@@ -168,7 +182,7 @@ class FirmwareProfileTests(Base):
                 )
             ]
         )
-        cls.entries = entries
+        cls.entries = entries = versioned(cls.api, entries, cls.log_version)
         values = cls.api["replay"](entries)
         application = cls.api["pe_authenticode_sha256"](release_efi())
         cls.efi_authenticode = application.hex()
@@ -316,17 +330,21 @@ class FirmwareProfileTests(Base):
             "digest": "reference expected exit 0, got 1",
             "path": "firmware tamper must not change the measured PCR 8/9/10 inventory",
         }
+        if self.log_version == 2:
+            # The path is part of the extended value, so the replay already disagrees.
+            reasons["path"] = reasons["digest"]
         path = self.subject / "genuine" / "eventlog"
         original = path.read_bytes()
         for mutation in ("digest", "path"):
             with self.subTest(mutation=mutation):
                 lines = original.decode("ascii").splitlines()
-                pcr, value, name = lines[0].split(" ", 2)
+                first = next(i for i, line in enumerate(lines) if not line.startswith("#"))
+                pcr, value, name = lines[first].split(" ", 2)
                 if mutation == "digest":
                     value = "0" * 64
                 else:
                     name = "/proc/boot/unexpected"
-                lines[0] = f"{pcr} {value} {name}"
+                lines[first] = f"{pcr} {value} {name}"
                 path.write_text("\n".join(lines) + "\n")
                 self.rehash()
                 self.assert_rejected(reasons[mutation])
@@ -400,7 +418,7 @@ class VtpmProfileTests(Base):
             (pcr, hashlib.sha256(("vtpm " + path).encode()).digest(), path)
             for pcr, path in cls.inventory
         ]
-        cls.entries = entries
+        cls.entries = entries = versioned(cls.api, entries, cls.log_version)
         values = cls.api["replay"](entries)
         cls.expected = values[8] + values[9] + values[10]
         cls.ak_sha256 = digest(cls.public)
@@ -496,9 +514,11 @@ class VtpmProfileTests(Base):
     def test_guest_inventory_must_match_source_order(self):
         path = self.subject / "genuine" / "eventlog"
         lines = path.read_text().splitlines()
+        header = [line for line in lines if line.startswith("#")]
+        lines = measurement_lines(path.read_text())
         # Swap the two PCR 9 entries: a valid list, but the wrong source order.
         lines[1], lines[2] = lines[2], lines[1]
-        path.write_text("\n".join(lines) + "\n")
+        path.write_text("\n".join(header + lines) + "\n")
         self.rehash()
         self.assert_rejected("vTPM event inventory differs")
 
@@ -538,6 +558,58 @@ class VtpmProfileTests(Base):
         (self.subject / "genuine" / "nonce.hex").write_bytes(b"not hex\n")
         self.rehash()
         self.assert_rejected("nonce must be 32 bytes encoded as lowercase hex")
+
+
+class FirmwareProfileV2Tests(FirmwareProfileTests):
+    """The firmware-root suite again, with path-bound (version 2) event logs."""
+
+    log_version = 2
+
+    def test_bundle_declares_and_pins_the_log_format(self):
+        log = (self.subject / "genuine" / "eventlog").read_text()
+        self.assertTrue(log.startswith("# signet-eventlog-v2\n"))
+        checks = json.loads((self.subject / "genuine" / "checks.json").read_text())
+        for key in ("reference", "verify_release"):
+            self.assertEqual(checks[key]["argv"][1:3], ["--log-format", "2"], key)
+
+    def test_stripping_the_header_cannot_downgrade_the_replay(self):
+        for phase in EVIDENCE["FIRMWARE_PHASES"]:
+            path = self.subject / phase / "eventlog"
+            path.write_text("\n".join(measurement_lines(path.read_text())) + "\n")
+        self.rehash()
+        self.assert_rejected("reference expected exit 0, got 1")
+
+
+class VtpmProfileV2Tests(VtpmProfileTests):
+    """The vTPM suite again, with path-bound (version 2) event logs."""
+
+    log_version = 2
+
+    def test_bundle_declares_and_pins_the_log_format(self):
+        log = (self.subject / "genuine" / "eventlog").read_text()
+        self.assertTrue(log.startswith("# signet-eventlog-v2\n"))
+        checks = json.loads((self.subject / "genuine" / "checks.json").read_text())
+        for key in ("reference", "verify_release"):
+            self.assertEqual(checks[key]["argv"][1:3], ["--log-format", "2"], key)
+
+    def test_host_prediction_must_use_the_path_bound_extend(self):
+        # The host-predicted reference of the build script, computed as it computes it.
+        guest = {
+            pcr: bytes(32) for pcr in (8, 9, 10)
+        }
+        for pcr, path in self.inventory:
+            file_digest = hashlib.sha256(("vtpm " + path).encode()).digest()
+            extended = hashlib.sha256(
+                b"signet-file-v1\x00" + path.encode() + b"\x00" + file_digest
+            ).digest()
+            guest[pcr] = hashlib.sha256(guest[pcr] + extended).digest()
+        self.assertEqual(guest[8] + guest[9] + guest[10], self.expected)
+
+    def test_stripping_the_header_cannot_downgrade_the_replay(self):
+        path = self.subject / "genuine" / "eventlog"
+        path.write_text("\n".join(measurement_lines(path.read_text())) + "\n")
+        self.rehash()
+        self.assert_rejected("reference expected exit 0, got 1")
 
 
 if __name__ == "__main__":

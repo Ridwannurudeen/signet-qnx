@@ -4,8 +4,12 @@
  *
  * The manifest has one "<pcr> <path>" per line; a directory stands for every regular
  * file in it, in name order. A line "! <path>" excludes exactly that path, for a file the
- * platform cannot serve deterministically (see measure.list). For each file: SHA-256 of
- * its bytes, TPM2_PCR_Extend into <pcr>, then one log line "<pcr> <sha256 hex> <path>".
+ * platform cannot serve reproducibly (see measure.list). For each file, with digest =
+ * SHA-256 of its bytes: TPM2_PCR_Extend into <pcr> of
+ * SHA-256("signet-file-v1\0" || path || "\0" || digest), then one log line
+ * "<pcr> <digest hex> <path>". The log starts with the header line "# signet-eventlog-v2";
+ * a verifier replays it with the path bound into each extend (--log-format 2).
+ * PCR 11 is reserved for signet-gate and is rejected in a manifest.
  * The log is written after the extend, so the log never claims more than the PCRs hold.
  * Any unreadable file stops the run: the PCRs then can never match the reference, which is
  * the fail-closed outcome.
@@ -30,6 +34,8 @@
 /* PCRs 0-7 belong to firmware; 16 is the debug PCR and 17-22 belong to DRTM. */
 #define PCR_MIN 8
 #define PCR_MAX 15
+/* signet-gate closes the boot window by extending this PCR; it must still be zero then. */
+#define PCR_BOOT_WINDOW 11
 
 static ESYS_CONTEXT *esys;
 static FILE *log_file;
@@ -86,9 +92,23 @@ static int measure_file(unsigned pcr, const char *path) {
     if (hash_file(path, md) != 0) {
         return -1;
     }
+    static const char prefix[] = "signet-file-v1";
+    uint8_t extend_md[SHA256_LEN];
+    unsigned len = 0;
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    if (ctx == NULL || EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) != 1 ||
+        EVP_DigestUpdate(ctx, prefix, sizeof(prefix)) != 1 ||
+        EVP_DigestUpdate(ctx, path, strlen(path) + 1) != 1 ||
+        EVP_DigestUpdate(ctx, md, sizeof(md)) != 1 ||
+        EVP_DigestFinal_ex(ctx, extend_md, &len) != 1 || len != SHA256_LEN) {
+        EVP_MD_CTX_free(ctx);
+        fprintf(stderr, "signet-measure: digest for %s failed\n", path);
+        return -1;
+    }
+    EVP_MD_CTX_free(ctx);
     TPML_DIGEST_VALUES digests = {.count = 1};
     digests.digests[0].hashAlg = TPM2_ALG_SHA256;
-    memcpy(digests.digests[0].digest.sha256, md, SHA256_LEN);
+    memcpy(digests.digests[0].digest.sha256, extend_md, SHA256_LEN);
     TSS2_RC rc = Esys_PCR_Extend(esys, ESYS_TR_PCR0 + pcr, ESYS_TR_PASSWORD, ESYS_TR_NONE,
                                  ESYS_TR_NONE, &digests);
     if (rc != TSS2_RC_SUCCESS) {
@@ -185,6 +205,11 @@ static int measure_manifest(const char *manifest) {
         if (line[0] == '#' || line[0] == '!' || sscanf(line, "%u %1023s", &pcr, path) != 2) {
             continue;
         }
+        if (pcr == PCR_BOOT_WINDOW) {
+            fprintf(stderr, "signet-measure: PCR %u is reserved for signet-gate\n", pcr);
+            err = -1;
+            break;
+        }
         if (pcr < PCR_MIN || pcr > PCR_MAX) {
             fprintf(stderr, "signet-measure: PCR %u is outside %d-%d\n", pcr, PCR_MIN, PCR_MAX);
             err = -1;
@@ -240,12 +265,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "signet-measure: Esys_Initialize: rc 0x%x\n", rc);
         return 1;
     }
-    log_file = fopen(log_path, "a");
+    log_file = fopen(log_path, "w");
     if (log_file == NULL) {
         fprintf(stderr, "signet-measure: %s: %s\n", log_path, strerror(errno));
         return 1;
     }
-    int err = measure_manifest(argv[optind]);
+    int err = fprintf(log_file, "# signet-eventlog-v2\n") < 0 ? -1 : 0;
+    if (err == 0) {
+        err = measure_manifest(argv[optind]);
+    }
     if (fclose(log_file) != 0) {
         perror("signet-measure: event log close");
         err = -1;

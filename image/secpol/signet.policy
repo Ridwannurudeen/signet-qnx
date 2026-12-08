@@ -1,0 +1,425 @@
+type devc_tpm_t;
+type signet_measure_t;
+type signet_gate_t;
+type tabrm_t;
+type signet_controller_t;
+type user_root_t;
+type default;
+
+allow devc_tpm_t self:ability {
+    nonroot
+    unlock
+    mem_phys:0xfed40000-0xfed40fff
+    interrupt:5
+    pathspace
+};
+allow_attach devc_tpm_t /dev/tpm0;
+allow { signet_measure_t signet_gate_t tabrm_t } devc_tpm_t:channel connect;
+allow_attach tabrm_t /dev/tpmrm0;
+allow user_root_t tabrm_t:channel connect;
+allow signet_gate_t self:ability { settypeid:signet_controller_t };
+
+type console_t;
+type devb_t;
+type devb_t__run;
+type devc_pty_t;
+type devc_pty_t__run;
+type devc_t;
+type devc_t__run;
+type dhcpcd_t;
+type dumper_t;
+type dumper_t__run;
+type fsevmgr_t;
+type fsevmgr_t__run;
+type io_sock_t;
+type io_sock_t__run;
+type io_usb_t;
+type mqueue_t;
+type mqueue_t__run;
+type pci_server_t;
+type pipe_t;
+type pipe_t__run;
+type qconn_t;
+type random_t;
+type random_t__run;
+type slogger_t;
+type slogger_t__run;
+type sshd_t;
+type sshd_t__privsep;
+type tabrm_t__run;
+ability iofunc/dup allow { root };
+ability vfs/mount-blk allow { root };
+ability vfs/pregrow allow { root };
+ability vfs/relearn allow { root };
+ability vfs/stats-clear allow { root };
+ability vfs/fs-control allow { root };
+ability network/privport allow { root };
+ability network/rawsocket allow { root };
+ability network/reuseport allow { root };
+ability network/ipsec allow { root };
+ability network/admin allow { root };
+ability network/jailroot allow { root nonroot };
+allow console_t self:ability {
+    prot_exec
+    pgrp
+    map_fixed
+};
+allow_link default {
+    /proc/boot/libsecpol.so.1
+};
+allow_attach devb_t {
+    mount:/
+    /dev/hd0
+    /dev/hd0t177
+    /dev/hd0t178
+    /dev/hd0t179
+    /dev/hd0.efi.0
+    /dev/hd0.qnx6.1
+    /dev/hd0.qnx6.2
+    /boot
+    /system
+    /data
+};
+allow devb_t self:ability {
+    nonroot
+    pathspace
+    rsrcdbmgr
+    prot_exec
+    map_fixed
+};
+allow devb_t self:ability {
+    setuid:20
+    setgid:20
+    mem_lock
+    interrupt:15
+    io:1
+    public_channel
+    channel_connect:slogger_t,pci_server_t,fsevmgr_t
+    settypeid:devb_t__run
+};
+derive_type devb_t run devb_t__run;
+allow_attach devb_t__run {
+    /boot
+    /system
+    /data
+};
+allow devb_t__run self:ability {
+    nonroot
+    pathspace
+    rsrcdbmgr
+    prot_exec
+    map_fixed
+};
+allow devb_t__run self:ability {
+    setuid:20
+    setgid:20
+};
+allow_attach devc_pty_t {
+    /dev/ttyp0
+    /dev/ptyp0
+    /dev/ttyp1
+    /dev/ptyp1
+    /dev/ttyp2
+    /dev/ptyp2
+    /dev/ttyp3
+    /dev/ptyp3
+    /dev/ttyp4
+    /dev/ptyp4
+    /dev/ttyp5
+    /dev/ptyp5
+    /dev/ttyp6
+    /dev/ptyp6
+    /dev/ttyp7
+    /dev/ptyp7
+};
+allow devc_pty_t self:ability {
+    nonroot
+    setuid:37
+    setgid:37
+    pathspace
+    rsrcdbmgr
+    prot_exec
+    map_fixed
+    public_channel
+    channel_connect:slogger_t
+    settypeid:devc_pty_t__run
+};
+derive_type devc_pty_t run devc_pty_t__run;
+allow_attach devc_t {
+    /dev/ser1
+    /dev/ser2
+};
+allow devc_t self:ability {
+    nonroot
+    pathspace
+    rsrcdbmgr
+    prot_exec
+    interrupt:3-4
+    io:0
+    map_fixed
+    public_channel
+    settypeid:devc_t__run
+};
+derive_type devc_t run devc_t__run;
+allow dhcpcd_t self:ability {
+    nonroot
+    spawn
+    fork
+    prot_exec
+    pgrp
+    map_fixed
+    channel_connect:slogger_t,devb_t,random_t,pipe_t,io_sock_t
+    network/privport
+    network/rawsocket
+    network/admin
+    network/jailroot
+};
+allow dhcpcd_t self:ability {
+    setuid:38
+    channel_connect:io_sock_t
+};
+allow_attach dumper_t {
+    dumper+:/proc/dumper
+};
+allow dumper_t self:ability {
+    nonroot
+    pathspace
+    mem_lock
+    prot_exec
+    dumper
+    map_fixed
+    public_channel
+    channel_connect:slogger_t,devb_t
+    settypeid:dumper_t__run
+};
+derive_type dumper_t run dumper_t__run;
+allow_attach fsevmgr_t {
+    /dev/fsmgr
+    /dev/fsnotify
+};
+allow fsevmgr_t self:ability {
+    nonroot
+    pathspace
+    prot_exec
+    map_fixed
+    public_channel
+    channel_connect:slogger_t,devb_t
+    settypeid:fsevmgr_t__run
+};
+derive_type fsevmgr_t run fsevmgr_t__run;
+allow fsevmgr_t__run self:ability {
+    nonroot
+    channel_connect:devb_t
+};
+allow_attach io_sock_t {
+    socket+:/dev/socket/1
+    socket+:/dev/socket/2
+    socket+:/dev/socket/28
+    socket+:/dev/socket/17
+    socket+:/dev/socket/38
+    socket+:/dev/socket/27
+    /dev/tun
+    /dev/tap
+    /dev/vmnet
+    mount:/
+    /dev/io-sock
+    /dev/bpf
+    /dev/netmap
+    /dev/pfil
+    /dev/pf
+};
+allow io_sock_t self:ability {
+    nonroot
+    getid
+    pathspace
+    rlimit:14
+    mem_phys:2164789248-2164793343,4273541120-4273545215
+    mem_lock
+    prot_exec
+    interrupt:256-258
+    io:0
+    map_fixed
+    public_channel
+    able_create
+    xprocess_query:33
+    channel_connect:slogger_t,pci_server_t,devb_t,random_t,io_usb_t
+    settypeid:io_sock_t__run
+};
+derive_type io_sock_t run io_sock_t__run;
+allow io_sock_t__run self:ability {
+    nonroot
+    getid
+    channel_connect:devb_t,io_usb_t
+};
+allow_attach io_usb_t {
+    mount+:/dev/usb/io-usb-otg
+    mount+:/dev/usb/ctrl
+    mount+:/dev/usb/devu-uhci.so
+    mount+:/dev/usb/devu-hcd-ehci.so
+    mount+:/dev/usb/devu-hcd-xhci.so
+};
+allow io_usb_t self:ability {
+    nonroot
+    pathspace
+    prot_exec
+    io:0
+    map_fixed
+    public_channel
+    xprocess_query:44
+    channel_connect:slogger_t,devb_t
+    xprocess_mem_read:33
+};
+allow_attach mqueue_t {
+    mqueue:/
+    /dev/mqueue
+};
+allow mqueue_t self:ability {
+    nonroot
+    pathspace
+    confset:19-20,32
+    prot_exec
+    map_fixed
+    public_channel
+    settypeid:mqueue_t__run
+};
+derive_type mqueue_t run mqueue_t__run;
+allow_attach pci_server_t {
+    all+:/dev/pci/server_id_1
+};
+allow pci_server_t self:ability {
+    nonroot
+    pathspace
+    rsrcdbmgr
+    mem_phys:0-4095,2147483648-2147487743,2164789248-2164793343,3758096384-3758100479,4026531840-4026535935,4273541120-4273545215
+    mem_peer:33
+    mem_lock
+    prot_exec
+    io:0
+    map_fixed
+    public_channel
+    xprocess_query:34
+    channel_connect:slogger_t
+};
+allow_attach pipe_t {
+    pipe:/
+    /dev/pipe
+};
+allow pipe_t self:ability {
+    nonroot
+    pathspace
+    prot_exec
+    signal:13
+    map_fixed
+    public_channel
+    settypeid:pipe_t__run
+};
+derive_type pipe_t run pipe_t__run;
+allow pipe_t__run self:ability {
+    nonroot
+    signal:13
+};
+allow_attach qconn_t {
+    /dev/profiler
+};
+allow qconn_t self:ability {
+    nonroot
+    pathspace
+    prot_exec
+    map_fixed
+    public_channel
+    channel_connect:devb_t,io_sock_t
+    xprocess_debug:29
+    xprocess_mem_read:29
+    network/jailroot
+};
+allow_attach random_t {
+    /dev/random
+    /dev/urandom
+};
+allow random_t self:ability {
+    nonroot
+    srandom
+    channel_connect:devb_t
+    settypeid:random_t__run
+};
+allow random_t self:ability {
+    setuid:22
+    setgid:22
+    pathspace
+    mem_lock
+    prot_exec
+    map_fixed
+    public_channel
+    channel_connect:slogger_t
+};
+derive_type random_t run random_t__run;
+allow random_t__run self:ability {
+    nonroot
+    srandom
+};
+allow signet_controller_t self:ability {
+    channel_connect:devb_t
+};
+allow signet_gate_t self:ability {
+    channel_connect:devc_tpm_t,devb_t,random_t,pipe_t
+};
+allow signet_measure_t self:ability {
+    channel_connect:devc_tpm_t,devb_t
+};
+allow_attach slogger_t {
+    /dev/slog
+    /dev/slog2/notify
+    /dev/slog2/stdout
+    /dev/slog2/stderr
+    /dev/console
+};
+allow slogger_t self:ability {
+    nonroot
+    pathspace
+    prot_exec
+    map_fixed
+    public_channel
+    xprocess_query:0,37-38,47
+    channel_connect:random_t
+    settypeid:slogger_t__run
+};
+derive_type slogger_t run slogger_t__run;
+allow slogger_t__run self:ability {
+    nonroot
+    xprocess_query:0,37-38,47
+    channel_connect:random_t
+};
+allow sshd_t self:ability {
+    nonroot
+    spawn
+    fork
+    prot_exec
+    pgrp
+    map_fixed
+    chroot:0
+    channel_connect:slogger_t,devb_t,random_t,pipe_t,io_sock_t
+    settypeid:user_root_t,sshd_t__privsep
+    network/privport
+    network/jailroot
+};
+allow sshd_t self:ability {
+    gain_priv:setuid,setgid,channel_connect
+};
+derive_type sshd_t privsep sshd_t__privsep;
+allow sshd_t__privsep self:ability {
+    nonroot
+    setuid:15
+    setgid:15
+};
+allow tabrm_t self:ability {
+    channel_connect:devc_tpm_t,slogger_t,devb_t
+    settypeid:tabrm_t__run
+};
+derive_type tabrm_t run tabrm_t__run;
+allow user_root_t self:ability {
+    nonroot
+    setuid:0
+    setgid:0
+    channel_connect:devb_t,io_sock_t,random_t,slogger_t,pipe_t
+    network/jailroot
+};

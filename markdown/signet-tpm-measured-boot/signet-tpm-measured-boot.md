@@ -11,6 +11,11 @@ feedback_link: https://github.com/qnx/codelabs/issues
 
 # TPM measured boot on QNX with Signet
 
+> **Version note.** This tutorial targets Signet commit `2d3f709`, before the boot-window PCR 11
+> and the security policy were added. On later commits `signet-provision` requires a PCR 11
+> reference and the image seals to PCRs 8,9,10,11 (or 4,8,9,10,11 on UEFI), so the sealing
+> commands below fail there. [docs/codelab.md](../../docs/codelab.md) follows the current code.
+
 ## Overview
 
 Build a QNX 8.0 image with a TPM 2.0 resource manager and a device TCTI. The image

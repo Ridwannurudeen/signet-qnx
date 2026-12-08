@@ -82,15 +82,17 @@ from pathlib import Path
 import hashlib, sys
 repo, work, embedded = map(Path, sys.argv[1:])
 manifest = [
-    (8, embedded / 'devc-tpm'),
-    (9, embedded / 'libtss2-tcti-device.so.0'),
-    (9, embedded / 'signet-measure'),
-    (10, repo / 'image/vtpm-guest.sh'),
+    (8, '/proc/boot/devc-tpm', embedded / 'devc-tpm'),
+    (9, '/proc/boot/libtss2-tcti-device.so.0', embedded / 'libtss2-tcti-device.so.0'),
+    (9, '/proc/boot/signet-measure', embedded / 'signet-measure'),
+    (10, '/proc/boot/vtpm-guest.sh', repo / 'image/vtpm-guest.sh'),
 ]
 pcrs = {pcr: bytes(32) for pcr in (8, 9, 10)}
-for pcr, path in manifest:
+for pcr, guest_path, path in manifest:
     digest = hashlib.sha256(path.read_bytes()).digest()
-    pcrs[pcr] = hashlib.sha256(pcrs[pcr] + digest).digest()
+    # Event log v2: signet-measure extends SHA256("signet-file-v1\0" || path || "\0" || digest).
+    extended = hashlib.sha256(b'signet-file-v1\x00' + guest_path.encode() + b'\x00' + digest).digest()
+    pcrs[pcr] = hashlib.sha256(pcrs[pcr] + extended).digest()
 (work / 'expected.pcrs').write_bytes(b''.join(pcrs.values()))
 PY
 rm -r "$embedded"

@@ -1,6 +1,6 @@
 # Signet: a TPM 2.0 for QNX 8.0 and for QNX Hypervisor guests
 
-**Signet gives QNX 8.0, and QNX Hypervisor guests, a TPM it can prove its boot with. One aarch64 guest is demonstrated; x86_64 is not yet verified.**
+**Signet gives QNX 8.0, and QNX Hypervisor guests, a TPM it can prove its boot with. One aarch64 guest was demonstrated on earlier code; this commit's aarch64 vTPM path is covered by host tests only. x86_64 Hypervisor is not yet verified.**
 
 Signet is a TPM 2.0 driver for QNX 8.0, written as a resource manager, with a measured boot
 around it. The boot image, the code and the configuration are measured into PCRs, a remote
@@ -24,11 +24,14 @@ A QNX Hypervisor guest sees a TPM through a virtual device, and Signet supplies 
 - The guest side is the same stack as a single-board QNX system: `devc-tpm`, the device
   TCTI, `signet-measure`, quoting and the gate. The host side is `host/signet-verify`.
 
-What is demonstrated on this branch today: one aarch64 Hypervisor guest runs the Signet
+What was demonstrated live on earlier code: one aarch64 Hypervisor guest ran the Signet
 driver through the `qvm` device against a software TPM outside the QNX host, and the host
-verifies a quote from it ([bundle format and pins](docs/EVIDENCE.md)). x86_64 Hypervisor
-runtime and a physical TPM are unverified. The in-host `vtpmd` backend is built and tested,
-and its gated evidence is not part of this document yet.
+verified a quote from it ([bundle format and pins](docs/EVIDENCE.md)). Since the v2
+(path-bound) event-log change on this commit, the aarch64 Hypervisor vTPM build and demo
+path (`image/build-vtpm-images.sh`, `host/demo-vtpm.sh`, `host/verify_evidence.py`) is
+covered by host tests only and awaits a fresh live aarch64 Hypervisor run. x86_64 Hypervisor runtime and
+a physical TPM are unverified. The in-host `vtpmd` backend is built and tested, and its gated
+evidence is not part of this document yet.
 
 See also: [evidence inspector (loads a report JSON)](host/inspect.html); the JSON shape is in
 [docs/EVIDENCE.md](docs/EVIDENCE.md#report-json-for-the-evidence-inspector).
@@ -43,14 +46,14 @@ around it, and leaves everything above the TCTI to the SDP's own libraries and t
 
 | Piece | Location | What it is |
 |---|---|---|
-| TPM driver | `src/devc-tpm/`, `/dev/tpm0` | Resource manager, TIS (PTP FIFO) and CRB interfaces, polled MMIO |
+| TPM driver | `src/devc-tpm/`, `/dev/tpm0` | Resource manager, TIS (PTP FIFO) and CRB interfaces. MMIO polled by default; TIS can use interrupt 5 (`SIGNET_TPM_IRQ=5`) and falls back to polling. On x86_64 it runs as uid 70 under a security policy |
 | TCTI | `src/tcti/tcti-device.c`, `libtss2-tcti-device.so.0` | Standard TCTI so ESYS, tpm2-tools and tabrm can use `/dev/tpm0` |
 | Hypervisor vdev | `vdev/vdev-tpm-tis/` | `qvm` virtual device that gives a guest a TIS TPM |
 | Host TPM daemon | `vtpmd/` | libtpms inside the Hypervisor host, per-guest sealed state |
 | Measurement | `src/measure/signet-measure.c` | Hashes the boot image, the code and the config into PCRs 8-10, writes an event log |
 | Provisioning | `image/bin/signet-provision` | SRK, attestation key, and a secret sealed to the selected release PCRs |
 | Quoting | `image/bin/signet-quote` | Quotes PCRs 4,8,9,10 on UEFI, or 8,9,10 on BIOS and ARM raw boot, over a verifier's nonce |
-| Gate | `image/bin/signet-gate` | Unseals the secret; refuses to start the protected program when PCRs differ |
+| Gate | `image/bin/signet-gate` | Unseals the secret; refuses to start the protected program when PCRs differ; then closes the boot window in PCR 11 so a second unseal fails |
 | Application | `src/controller/signet-controller.c` | Stands in for a safety application that must not run on a modified system |
 | Verifier | `host/signet-verify` | Runs outside the guest: verifies the quote signature, replays the log, compares with the release |
 
@@ -60,8 +63,9 @@ compares it (see [docs/EVIDENCE.md](docs/EVIDENCE.md)).
 
 The UEFI paths add a virtual root: firmware measures the release EFI application, including
 the kernel and complete IFS, into PCR 4 before QNX starts. The host predicts that PCR from
-its own release file, and the quote and seal policy include PCRs 4,8,9,10. The default BIOS
-path retains the user-space chain over PCRs 8,9,10.
+its own release file, and the quote includes PCRs 4,8,9,10. The default BIOS path
+retains the user-space chain over PCRs 8,9,10. The seal policy on both paths also covers
+PCR 11, the boot window (below).
 
 ## Reusing the SDP's tools
 
@@ -78,8 +82,10 @@ has when they install the SDP.
 | Microkernel architecture | The driver, measurement, gate and broker run as separate user-space processes |
 | Startup and boot customization | `image/snippets/post_start.custom` orders driver start, measurement, the gate and `tabrm`; the Hypervisor host startup is described in [docs/VTPM.md](docs/VTPM.md) |
 | Hypervisor `vdev` | `vdev-tpm-tis.so` is a `qvm` virtual device built against the Hypervisor's virtual-device interface ([Hypervisor user's guide](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.hypervisor.user/topic/about.html)) |
+| Security policy (`secpol`) | On x86_64 the image enforces `image/secpol/signet.policy` by default: the driver runs as uid 70 in its own type, only the measurement, gate and broker types may connect to it, and root's open of `/dev/tpm0` is refused with `EPERM`. Verified on x86_64 QEMU/KVM only; aarch64 images are built without a policy |
 
-Real-time services and security policies are not part of what Signet claims on this branch.
+Real-time services are not part of what Signet claims on this branch.
+
 ## How the pieces fit
 
 ```
@@ -105,8 +111,10 @@ Real-time services and security policies are not part of what Signet claims on t
 Boot order, from `image/snippets/post_start.custom`: `devc-tpm` creates `/dev/tpm0`;
 `signet-measure` extends PCRs 8-10; `signet-gate` unseals the controller's key and starts
 it, or refuses; then the SDP's `tabrm` broker serves `/dev/tpmrm0` for shared clients.
-Signet uses `device:/dev/tpm0` so boot measurement and key release have independent TPM
-access.
+`signet-measure` and `signet-gate` use `device:/dev/tpm0` so boot measurement and key
+release have independent TPM access. On images built with the security policy, root's own
+tools (provisioning, quoting) go through the broker at `/dev/tpmrm0`, because root's open of
+`/dev/tpm0` is refused.
 
 ## What the measurement covers
 
@@ -116,11 +124,16 @@ access.
 | 8 | The boot image: every file in `/proc/boot` (startup, drivers, libraries, utilities) |
 | 9 | Signet's own code: the driver, the TCTI, measurement, the gate, and the SDP TSS libraries |
 | 10 | Configuration and policy: the measurement manifest, the broker config, the boot script |
+| 11 | The boot window: zero from boot until `signet-gate` releases the key, then extended once. The seal policy requires zero, so a second unseal in the same boot is refused. It is not part of the quote |
 
 PCRs 0-7 belong to firmware; Signet never extends them. PCR 4 joins the UEFI quote and
 seal policy. PCRs 16-23 are the debug and DRTM ranges.
 The event log records one line per measurement, and `host/signet-verify` replays it:
-`PCR = SHA256(PCR || digest)`, starting from zero, exactly as the TPM does it.
+`PCR = SHA256(PCR || extended)`, starting from zero, exactly as the TPM does it. The log is
+format version 2: it starts with `# signet-eventlog-v2`, and each extended value binds the
+file's path to its digest, so moving a file's content to another path changes the PCR.
+Pass `--log-format 2` to `host/signet-verify` for these logs; the demo scripts and
+`host/verify_evidence.py` do.
 
 One exclusion is deliberate and documented: `/proc/boot/procnto-smp-instr`. QNX's imagefs
 serves the running kernel's memory image rather than the file on disk, so two reads of the
@@ -161,8 +174,9 @@ independently of the bundle; the gate profiles also take the sealed-key fingerpr
 firmware profile takes the release EFI application's Authenticode SHA-256, never the image.
 The tool re-runs the pinned `host/signet-verify` and rejects any change to the signed quote,
 the event log's digests or its PCR 9 path list, the PCR files, the recorded verifier
-transcripts or the controller fingerprint relative to those external pins. Other event-log
-paths are labels outside the signed digest. Gate lines are unauthenticated observations, and a bundle
+transcripts or the controller fingerprint relative to those external pins. In a v1 bundle the
+other event-log paths are labels outside the signed digest; in a v2 bundle every path is
+hashed into its extended digest and so is covered by the signed quote. Gate lines are unauthenticated observations, and a bundle
 re-forged under a new key passes against pins taken from that bundle, so the pins must come
 from the maintainers' published `pins.txt`, not from the bundle. [Capture instructions and format](docs/EVIDENCE.md)
 name the exact commands and pins; `host/capture-evidence.sh` produces each bundle on a VM.
@@ -236,17 +250,32 @@ took place rests on the maintainers' recorded run.
   but changed Signet binaries, the added IFS tool runner, the reordered boot script and the broker
   configuration change PCRs 9, 8 and 10. Generate and provision a new reference for this release;
   a whole reference from the previous release cannot verify these changed inputs.
+- The security policy and the driver's privilege drop were exercised on x86_64 QEMU/KVM with
+  swtpm only: TIS and CRB with BIOS, and TIS with UEFI. The policy lets the driver attach
+  interrupt 5 and map the TPM register page `0xfed40000-0xfed40fff`, and carries rules for
+  QEMU's UEFI network device and GPT partitions that may differ on other platforms. TIS
+  interrupt 5 was exercised only when the image was built with `SIGNET_TPM_IRQ=5`, and no
+  hardware TPM or other board was tested. `SIGNET_SECPOL=open` is built and unit-tested but
+  was not run on a VM.
+- Two limits of the security policy remain. The policy still carries the `qconn_t` type that
+  open-mode policy generation produced for the SDP's `qconn` debug agent. It allows
+  `xprocess_debug:29` and `xprocess_mem_read:29` for that type, plus attaching
+  `/dev/profiler`. It was kept because removing it was not tested on a VM. Signet's own types
+  do not hold these abilities.
+  Second, `signet-gate` writes the unsealed 32-byte key to a mode-0600 file
+  `/dev/shmem/signet-unseal.XXXXXX` and keeps it there while it extends PCR 11 and cleans up
+  its TPM session. It then opens the file, unlinks it and passes the key to the controller
+  over an anonymous pipe (`--key-fd 0`). A kill with `SIGKILL` inside that window leaves the
+  file behind, and root can read it while it exists.
 - swtpm is a software TPM. The driver talks the same MMIO protocol a discrete TPM uses, on
   both interfaces, but no hardware TPM was part of this build.
 - aarch64 runs measured boot, quoting and the gate over PCRs 8,9,10 using QEMU's direct
   kernel loader by default. Its opt-in UEFI wrapper requires the configured EL1 QEMU
   profile and adds firmware PCR 4; see `docs/BUILD.md` for the firmware and boot settings.
-- We publish no timing or evaluation of QNX software. Test counts come from
-  `python -m pytest tests/` and the markdown host-preparation test, run in a clean clone of
-  this branch on Ubuntu 24.04 under WSL with no QNX SDP sourced: 468 passed and 3 skipped in
-  `tests/`, 47 passed in the host-preparation test. Which tests skip depends on the host
-  tools installed, so another host can report a different count.
-  QEMU is not real-time evidence.
+- We publish no timing or evaluation of QNX software. The host suite is
+  `python -m pytest tests/`, run in a clean clone on Ubuntu 24.04 under WSL with the QNX SDP
+  environment sourced. Without the SDP environment some tests skip, and the count differs by
+  commit and host, so none is quoted here. QEMU is not real-time evidence.
 
 ## Impact
 

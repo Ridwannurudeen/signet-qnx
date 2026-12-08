@@ -2,12 +2,10 @@
 # signet-gate: unseals the controller key and starts the controller with it, but only if
 # the selected PCRs hold exactly the values the key was sealed to. A modified boot image, binary
 # or configuration changes those PCRs, the TPM refuses TPM2_Unseal, and nothing starts.
-# Usage: signet-gate program [args...]   (the key path is passed as the last argument)
+# Usage: signet-gate program [args...]   (--key-fd descriptor is appended)
 
 export TPM2TOOLS_TCTI=${TPM2TOOLS_TCTI:-device:/dev/tpm0}
-KEY=/dev/shmem/signet-key
 umask 077
-rm -f "$KEY"
 SEALED=0x81010003
 if [ -e /data/signet/active ] || [ -L /data/signet/active ]; then
     ACTIVE=$(cat /data/signet/active/generation) || exit 1
@@ -20,6 +18,7 @@ fi
 PCRS=$(cat /system/etc/signet/pcrs) || exit 1
 selection=${PCRS#sha256:}
 previous=0
+boot_window=no
 case $PCRS in sha256:*) ;; *) selection=invalid ;; esac
 while :; do
     pcr=${selection%%,*}
@@ -28,10 +27,12 @@ while :; do
     esac
     [ "$pcr" -gt "$previous" ] || { echo "signet-gate: unsupported PCR selection" >&2; exit 2; }
     previous=$pcr
+    if [ "$pcr" = 11 ]; then boot_window=yes; fi
     [ "$selection" != "$pcr" ] || break
     selection=${selection#*,}
 done
 [ "$previous" -ge 8 ] || { echo "signet-gate: unsupported PCR selection" >&2; exit 2; }
+[ "$boot_window" = yes ] || { echo "signet-gate: PCR 11 is required" >&2; exit 2; }
 if [ ! -f /dev/shmem/signet-measure.complete ] ||
    [ -L /dev/shmem/signet-measure.complete ] ||
    [ "$(stat -c '%u %a' /dev/shmem/signet-measure.complete)" != '0 600' ]; then
@@ -47,7 +48,7 @@ SIGNET_TPM_HANDLES=$ERRORDIR/handles
 : > "$SIGNET_TPM_HANDLES"
 export SIGNET_TPM_HANDLES
 KEEP_STATE=no
-trap 'rm -f "$KEY"; if [ -n "$SECRET" ]; then rm -f "$SECRET"; fi; if [ "$KEEP_STATE" = no ]; then rm -r "$ERRORDIR"; else echo "signet-gate: TPM cleanup incomplete; recovery state at $ERRORDIR" >&2; fi' 0
+trap 'if [ -n "$SECRET" ]; then rm -f "$SECRET"; fi; if [ "$KEEP_STATE" = no ]; then rm -r "$ERRORDIR"; else echo "signet-gate: TPM cleanup incomplete; recovery state at $ERRORDIR" >&2; fi' 0
 trap 'exit 1' HUP INT TERM
 SIGNET_TPM_DEADLINE=$(signet-tpm --gate-deadline) || exit 1
 export SIGNET_TPM_DEADLINE
@@ -84,12 +85,18 @@ while :; do
     rc=$?
     missing=no
     policy_refused=no
+    released=no
     if [ $rc -eq 0 ]; then
         : > "$ERRORS"
         signet-tpm tpm2_startauthsession --policy-session -S $SESSION >/dev/null 2>"$ERRORS" &&
             signet-tpm tpm2_policypcr -S $SESSION -l $PCRS >/dev/null 2>"$ERRORS" &&
             signet-tpm tpm2_unseal -c $SEALED -p session:$SESSION >"$SECRET" 2>"$ERRORS"
         rc=$?
+        if [ "$rc" -eq 0 ]; then
+            released=yes
+            signet-tpm tpm2_pcrextend 11:sha256=07ae0944eea9b7391c9a65d18058c607b22ba42a6cea4454a9d26ab5f3503ad1 >/dev/null 2>"$ERRORS"
+            rc=$?
+        fi
         if [ $rc -eq 1 ] && grep -q '^ERROR: Esys_Unseal(0x99D)' "$ERRORS" &&
            ! grep -q '^signet-tpm:' "$ERRORS"; then
             policy_refused=yes
@@ -98,7 +105,7 @@ while :; do
         missing=yes
     fi
     restarted=no
-    if [ "$rc" -eq 124 ] && [ "$attempt" -eq 0 ] &&
+    if [ "$released" = no ] && [ "$rc" -eq 124 ] && [ "$attempt" -eq 0 ] &&
        signet-tpm --restart-broker >/dev/null 2>>"$ERRORS"; then
         restarted=yes
         # A restarted broker discarded its session context; the saved token is stale.
@@ -121,7 +128,6 @@ done
 unset SIGNET_TPM_DEADLINE SIGNET_TPM_HANDLES
 
 if [ $rc -ne 0 ]; then
-    rm -f $KEY
     if [ "$missing" = yes ]; then
         echo "signet-gate: no sealed key at $SEALED (run signet-provision); not starting $1"
     elif [ "$policy_refused" = yes ]; then
@@ -131,10 +137,18 @@ if [ $rc -ne 0 ]; then
     fi
     exit 1
 fi
-# Create the public path exclusively, after successful unseal and session cleanup.
-(set -C; cat "$SECRET" > "$KEY") || exit 1
+[ "$(wc -c < "$SECRET")" -eq 32 ] || { echo "signet-gate: invalid key size; not starting $1" >&2; exit 1; }
+exec 3<"$SECRET" || exit 1
+rm -f "$SECRET" || exit 1
+SECRET=
 echo "signet-gate: key unsealed; starting $1"
-"$@" $KEY
+cat <&3 3<&- | (
+    exec 3<&-
+    if [ -f /proc/boot/secpol.bin ] || [ "${SIGNET_SECPOL:-no}" != no ]; then
+        exec on -T signet_controller_t "$@" --key-fd 0
+    fi
+    exec "$@" --key-fd 0
+)
 rc=$?
-rm -f $KEY
+exec 3<&-
 exit $rc

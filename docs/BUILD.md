@@ -231,7 +231,7 @@ SIGNET_VM=$HOME/vm-signet-uefi SIGNET_WORK=$HOME/signet-demo-uefi SIGNET_PORT=22
 SIGNET_VM=$HOME/vm-signet-uefi SIGNET_PORT=2226 bash host/stop-vm.sh
 ```
 
-This selects x86_64 UEFI by default, quotes and seals PCRs 4,8,9,10, and adds a kernel-byte
+This selects x86_64 UEFI by default, quotes PCRs 4,8,9,10, seals to 4,8,9,10,11, and adds a kernel-byte
 flip/restore trial after the binary tamper trial. The byte is ELF header padding inside
 `procnto-smp-instr`, excluded from PCR 8. The trial requires unchanged PCRs 8-10 and
 a changed PCR 4, then checks verifier rejection and gate refusal. Keep the host-held
@@ -257,7 +257,9 @@ The demo bounds guest commands and transfers; provisioning has a longer overall 
 while each TPM tool call retains its own watchdog.
 
 For manual firmware references, read `sha256:4,8,9,10` with `signet-tpm tpm2_pcrread -o`,
-then pass `--efi release.efi` to both `host/signet-verify reference` and `verify`.
+then pass `--efi release.efi` to both `host/signet-verify reference` and `verify`. Add
+`--log-format 2` to both for logs written by this release's `signet-measure` (the demo
+scripts do).
 The reference command requires `--pcrs` in this mode and compares independently predicted
 PCR 4 with the guest's report. Default firmware references contain 128 bytes in PCR order
 4,8,9,10; default legacy references contain 96 bytes in order 8,9,10 and omit `--efi`.

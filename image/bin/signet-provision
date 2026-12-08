@@ -10,6 +10,7 @@ OUT=$2
 PCRS=${3:-$(cat /system/etc/signet/pcrs)}
 selection=${PCRS#sha256:}
 previous=0
+boot_window=no
 SIZE=0
 case $PCRS in sha256:*) ;; *) selection=invalid ;; esac
 while :; do
@@ -17,12 +18,21 @@ while :; do
     case $pcr in 4|8|9|10|11|12|13|14|15) ;; *) echo "signet-provision: unsupported PCR selection" >&2; exit 2 ;; esac
     [ "$pcr" -gt "$previous" ] || { echo "signet-provision: unsupported PCR selection" >&2; exit 2; }
     previous=$pcr
+    if [ "$pcr" = 11 ]; then boot_window=yes; PCR11_OFFSET=$SIZE; fi
     SIZE=$((SIZE + 32))
     [ "$selection" != "$pcr" ] || break
     selection=${selection#*,}
 done
 [ "$previous" -ge 8 ] || { echo "signet-provision: unsupported PCR selection" >&2; exit 2; }
+[ "$boot_window" = yes ] || { echo "signet-provision: PCR 11 is required" >&2; exit 2; }
 [ "$(wc -c < "$EXPECTED")" -eq "$SIZE" ] || { echo "signet-provision: wrong reference size" >&2; exit 2; }
+PCR11=$(od -A n -t x1 -v -j "$PCR11_OFFSET" -N 32 < "$EXPECTED") || exit 1
+zero_bytes=0
+for byte in $PCR11; do
+    [ "$byte" = 00 ] || { echo "signet-provision: PCR 11 reference must be zero" >&2; exit 2; }
+    zero_bytes=$((zero_bytes + 1))
+done
+[ "$zero_bytes" -eq 32 ] || { echo "signet-provision: invalid PCR 11 reference" >&2; exit 2; }
 case $EXPECTED in /*) ;; *) EXPECTED=$PWD/$EXPECTED ;; esac
 case $OUT in /*) ;; *) OUT=$PWD/$OUT ;; esac
 umask 077
@@ -150,6 +160,7 @@ provision_tpm signet-tpm tpm2_evictcontrol -C o -c ak.ctx "$AK" >/dev/null
 provision_tpm signet-tpm tpm2_readpublic -c "$AK" -f pem -o ak.pem >/dev/null
 KEY=$(mktemp /dev/shmem/signet-provision.XXXXXX)
 provision_tpm signet-tpm tpm2_getrandom 32 >"$KEY"
+[ "$(wc -c < "$KEY")" -eq 32 ] || { echo "signet-provision: invalid key size" >&2; exit 1; }
 provision_tpm signet-tpm tpm2_createpolicy --policy-pcr -l "$PCRS" -f "$EXPECTED" -L seal.policy >/dev/null
 provision_tpm signet-tpm tpm2_create -C 0x81000001 -L seal.policy -a "fixedtpm|fixedparent" -i "$KEY" \
     -u seal.pub -r seal.priv >/dev/null

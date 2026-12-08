@@ -172,12 +172,12 @@ class TpmWatchdogTests(unittest.TestCase):
             calls = root / "flushes"
             unseal_count = root / "unseal"
             tools = {
-                "cat": '#!/bin/sh\nif [ "$1" = /system/etc/signet/pcrs ]; then echo sha256:8,9,10; else exec /bin/cat "$@"; fi\n',
+                "cat": '#!/bin/sh\nif [ "$1" = /system/etc/signet/pcrs ]; then echo sha256:8,9,10,11; else exec /bin/cat "$@"; fi\n',
                 "stat": '#!/bin/sh\necho "0 600"\n',
                 "tpm2_readpublic": '#!/bin/sh\nexit 0\n',
                 "tpm2_startauthsession": '#!/bin/sh\necho "+ 0x03000000" >> "$SIGNET_TPM_HANDLES"\nwhile [ "$1" != -S ]; do shift; done\nprintf context > "$2"\n',
                 "tpm2_policypcr": '#!/bin/sh\necho "+ 0x03000001" >> "$SIGNET_TPM_HANDLES"\n',
-                "tpm2_unseal": '#!/bin/sh\nif [ ! -e "$TEST_UNSEAL_COUNT" ]; then touch "$TEST_UNSEAL_COUNT"; sleep 20; fi\nprintf key\n',
+                "tpm2_unseal": '#!/bin/sh\nif [ ! -e "$TEST_UNSEAL_COUNT" ]; then touch "$TEST_UNSEAL_COUNT"; sleep 20; fi\nprintf 0123456789abcdef0123456789abcdef\n',
                 "tpm2_flushcontext": '#!/bin/sh\necho "$1" >> "$TEST_FLUSHES"\n[ "$TEST_FLUSH_FAIL" != 1 ]\n',
             }
             for name, contents in tools.items():
@@ -223,13 +223,13 @@ class TpmWatchdogTests(unittest.TestCase):
             (shmem / "signet-measure.complete").touch(mode=0o600)
             release, done, pidfile = (root / name for name in ("release", "done", "pid"))
             tools = {
-                "cat": '#!/bin/sh\nif [ "$1" = /system/etc/signet/pcrs ]; then echo sha256:8,9,10; else exec /bin/cat "$@"; fi\n',
+                "cat": '#!/bin/sh\nif [ "$1" = /system/etc/signet/pcrs ]; then echo sha256:8,9,10,11; else exec /bin/cat "$@"; fi\n',
                 "stat": '#!/bin/sh\necho "0 600"\n',
                 "tpm2_readpublic": '#!/bin/sh\nexit 0\n',
                 "tpm2_startauthsession": '#!/bin/sh\necho "+ 0x03000000" >> "$SIGNET_TPM_HANDLES"\nwhile [ "$1" != -S ]; do shift; done\nprintf context > "$2"\n',
                 "tpm2_policypcr": '#!/bin/sh\nexit 0\n',
                 "tpm2_flushcontext": '#!/bin/sh\nexit 1\n',
-                "tpm2_unseal": '#!/bin/sh\necho $$ > "$TEST_TOOL_PID"\nwhile [ ! -e "$TEST_RELEASE" ]; do sleep .01; done\nprintf secret\necho $? > "$TEST_DONE"\n',
+                "tpm2_unseal": '#!/bin/sh\necho $$ > "$TEST_TOOL_PID"\nwhile [ ! -e "$TEST_RELEASE" ]; do sleep .01; done\nprintf 0123456789abcdef0123456789abcdef\necho $? > "$TEST_DONE"\n',
             }
             for name, contents in tools.items():
                 path = root / name
@@ -309,7 +309,7 @@ class TpmWatchdogTests(unittest.TestCase):
             (shmem / "signet-measure.complete").touch(mode=0o600)
             pidfile = root / "tool.pid"
             for name, contents in {
-                "cat": '#!/bin/sh\nif [ "$1" = /system/etc/signet/pcrs ]; then echo sha256:8,9,10; else exec /bin/cat "$@"; fi\n',
+                "cat": '#!/bin/sh\nif [ "$1" = /system/etc/signet/pcrs ]; then echo sha256:8,9,10,11; else exec /bin/cat "$@"; fi\n',
                 "stat": '#!/bin/sh\necho "0 600"\n',
                 "tpm2_readpublic": '#!/bin/sh\necho $$ >> "$TEST_TOOL_PID"\nsleep 20\n',
             }.items():
@@ -474,6 +474,427 @@ class TpmWatchdogTests(unittest.TestCase):
 
 
 class DriverDeadlineTests(unittest.TestCase):
+    def test_ability_drop_rejects_both_error_conventions(self):
+        source = (REPO / "src/devc-tpm/main.c").read_text()
+        block = source[source.index("    unsigned deny ="):
+                       source.index('    printf("devc-tpm: %s interface')]
+        platform = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#define EOK 0
+#define PROCMGR_AOP_DENY 0x100
+#define PROCMGR_AOP_LOCK 0x200
+#define PROCMGR_ADN_ROOT 0x400
+#define PROCMGR_ADN_NONROOT 0x800
+#define PROCMGR_AID_MEM_PHYS 1
+#define PROCMGR_AID_IO 2
+#define PROCMGR_AID_PATHSPACE 3
+#define PROCMGR_AID_EOL 4
+#define PROCMGR_AID_INTERRUPT 5
+static int result, interrupt_result, interrupt_calls;
+static unsigned interrupt_op;
+static struct { int irq; } tpm;
+static int procmgr_ability(int pid, unsigned ability, ...) {
+    unsigned flags = PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK |
+                     PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT;
+    va_list args;
+    va_start(args, ability);
+    assert(pid == 0);
+    errno = EACCES;
+    if ((ability & 0xff) == PROCMGR_AID_INTERRUPT) {
+        assert(va_arg(args, int) == PROCMGR_AID_EOL);
+        va_end(args);
+        interrupt_calls++;
+        interrupt_op = ability & ~0xffU;
+        return interrupt_result;
+    }
+    assert(ability == (flags | PROCMGR_AID_MEM_PHYS));
+    assert(va_arg(args, unsigned) == (flags | PROCMGR_AID_IO));
+    assert(va_arg(args, unsigned) == (flags | PROCMGR_AID_PATHSPACE));
+    assert(va_arg(args, int) == PROCMGR_AID_EOL);
+    va_end(args);
+    return result;
+}
+static int drop(void) {
+"""
+        body = r"""
+    return 0;
+}
+int main(void) {
+    const unsigned deny = PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK |
+                          PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT;
+    const unsigned lock_only = PROCMGR_AOP_LOCK | PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT;
+    result = EOK;
+    interrupt_result = EOK;
+    tpm.irq = -1;
+    assert(drop() == 0 && interrupt_calls == 1 && interrupt_op == deny);
+    tpm.irq = 5;
+    assert(drop() == 0 && interrupt_calls == 2 && interrupt_op == lock_only);
+    tpm.irq = -1;
+    result = EPERM;
+    assert(drop() == 1 && interrupt_calls == 2);
+    result = -1;
+    assert(drop() == 1 && interrupt_calls == 2);
+    result = EOK;
+    interrupt_result = EPERM;
+    assert(drop() == 1 && interrupt_calls == 3);
+    interrupt_result = -1;
+    assert(drop() == 1 && interrupt_calls == 4);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "abilities.c"
+            path.write_text(platform + block + body)
+            binary = root / "abilities"
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(binary)], check=True,
+                           capture_output=True, text=True)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr.count("procmgr_ability:"), 4)
+
+    def test_unblock_checks_kernel_state_before_replying(self):
+        source = (REPO / "src/devc-tpm/main.c").read_text()
+        callbacks = source[source.index("static int client_cancelled("):
+                           source.index("static int tpm_write(")]
+        platform = r"""
+#include <assert.h>
+#include <errno.h>
+#include <stddef.h>
+#define _NTO_MI_UNBLOCK_REQ 0x100
+#define _RESMGR_DEFAULT -1
+#define _RESMGR_NOREPLY -2
+typedef struct { int rcvid; } resmgr_context_t;
+typedef struct { int unused; } io_pulse_t;
+typedef struct { struct { void *attr; } hdr; } RESMGR_OCB_T;
+struct _msg_info { unsigned flags; };
+static int valid = 1, internal = _RESMGR_DEFAULT;
+static unsigned flags;
+static int MsgInfo(int rcvid, struct _msg_info *info) {
+    assert(rcvid == 42);
+    info->flags = flags;
+    return valid ? 0 : -1;
+}
+static int iofunc_unblock(resmgr_context_t *ctp, void *attr) {
+    (void)ctp; (void)attr; return internal;
+}
+"""
+        body = r"""
+int main(void) {
+    resmgr_context_t ctp = {.rcvid = 42};
+    io_pulse_t msg = {0};
+    RESMGR_OCB_T ocb = {0};
+    assert(!client_cancelled(&ctp));
+    assert(tpm_unblock(&ctp, &msg, &ocb) == _RESMGR_NOREPLY);
+    assert(tpm_unblock(&ctp, &msg, NULL) == _RESMGR_NOREPLY);
+    flags = _NTO_MI_UNBLOCK_REQ;
+    assert(client_cancelled(&ctp));
+    assert(tpm_unblock(&ctp, &msg, &ocb) == EINTR);
+    assert(tpm_unblock(&ctp, &msg, NULL) == EINTR);
+    valid = 0;
+    assert(client_cancelled(&ctp));
+    assert(tpm_unblock(&ctp, &msg, &ocb) == _RESMGR_NOREPLY);
+    internal = _RESMGR_NOREPLY;
+    assert(tpm_unblock(&ctp, &msg, &ocb) == _RESMGR_NOREPLY);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "unblock.c"
+            path.write_text(platform + callbacks + body)
+            binary = root / "unblock"
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(binary)], check=True,
+                           capture_output=True, text=True)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_crb_cancel_and_subsequent_command_do_not_overlap(self):
+        platform = r"""
+#include <assert.h>
+static uint32_t page[1024];
+static uint8_t command_page[TPM_BUFSIZE], response_page[TPM_BUFSIZE];
+static int cancelled, finish;
+static uint64_t ticks;
+uint64_t tpm_now_ms(void) { return ticks++; }
+uint32_t tpm_be32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+volatile uint8_t *tpm_map(uint64_t phys, size_t len) {
+    (void)phys; (void)len; return NULL;
+}
+void tpm_pause(void) {
+    page[CRB_CTRL_REQ / 4] = 0;
+    if (page[CRB_CTRL_START / 4] & 1) {
+        if (finish) page[CRB_CTRL_START / 4] = 0;
+        else cancelled = 1;
+    }
+}
+static int cancellation(void *arg) { (void)arg; return cancelled; }
+int main(void) {
+    struct tpm t = {.regs = (volatile uint8_t *)page, .cmd_buf = command_page,
+                    .rsp_buf = response_page, .cmd_size = sizeof(command_page),
+                    .rsp_size = sizeof(response_page), .cancelled = cancellation};
+    page[CRB_LOC_STS / 4] = LOC_STS_GRANTED;
+    uint8_t cmd[TPM_HEADER_SIZE] = {0}, rsp[TPM_BUFSIZE];
+    size_t len = 55;
+    assert(crb_transmit(&t, cmd, sizeof(cmd), rsp, sizeof(rsp), &len) == EINTR);
+    assert(len == 0 && page[CRB_CTRL_CANCEL / 4] == 1);
+    assert(page[CRB_LOC_CTRL / 4] == LOC_CTRL_RELINQUISH);
+    cancelled = 0;
+    assert(crb_transmit(&t, cmd, sizeof(cmd), rsp, sizeof(rsp), &len) == EBUSY);
+    assert(len == 0 && page[CRB_CTRL_CANCEL / 4] == 1);
+    page[CRB_CTRL_START / 4] = 0;
+    response_page[5] = TPM_HEADER_SIZE;
+    finish = 1;
+    assert(crb_transmit(&t, cmd, sizeof(cmd), rsp, sizeof(rsp), &len) == 0);
+    assert(len == TPM_HEADER_SIZE && page[CRB_CTRL_CANCEL / 4] == 0);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "crb.c"
+            path.write_text('#include "' + str(REPO / "src/devc-tpm/crb.c") +
+                            '"\n' + platform)
+            binary = root / "crb"
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(binary)], check=True,
+                           capture_output=True, text=True)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_crb_cancel_waits_for_the_abort_and_clears_cancel(self):
+        platform = r"""
+#include <assert.h>
+static uint32_t page[1024];
+static uint8_t command_page[TPM_BUFSIZE], response_page[TPM_BUFSIZE];
+static int cancelled, finish, settle, pauses_after_cancel;
+static uint64_t ticks;
+uint64_t tpm_now_ms(void) { return ticks++; }
+uint32_t tpm_be32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+volatile uint8_t *tpm_map(uint64_t phys, size_t len) {
+    (void)phys; (void)len; return NULL;
+}
+/* The TPM takes `settle` polls to abort after Cancel is set; the client leaves first. */
+void tpm_pause(void) {
+    page[CRB_CTRL_REQ / 4] = 0;
+    if (!(page[CRB_CTRL_START / 4] & 1)) return;
+    if (finish) { page[CRB_CTRL_START / 4] = 0; return; }
+    if (!cancelled) { cancelled = 1; return; }
+    if (page[CRB_CTRL_CANCEL / 4] == 1) {
+        pauses_after_cancel++;
+        if (--settle <= 0) page[CRB_CTRL_START / 4] = 0;
+    }
+}
+static int cancellation(void *arg) { (void)arg; return cancelled; }
+int main(void) {
+    struct tpm t = {.regs = (volatile uint8_t *)page, .cmd_buf = command_page,
+                    .rsp_buf = response_page, .cmd_size = sizeof(command_page),
+                    .rsp_size = sizeof(response_page), .cancelled = cancellation};
+    page[CRB_LOC_STS / 4] = LOC_STS_GRANTED;
+    uint8_t cmd[TPM_HEADER_SIZE] = {0}, rsp[TPM_BUFSIZE];
+    size_t len = 55;
+    settle = 3;
+    assert(crb_transmit(&t, cmd, sizeof(cmd), rsp, sizeof(rsp), &len) == EINTR);
+    assert(len == 0);
+    /* Start cleared before the function returned, and only then was Cancel cleared. */
+    assert(pauses_after_cancel == 3);
+    assert(!(page[CRB_CTRL_START / 4] & 1) && page[CRB_CTRL_CANCEL / 4] == 0);
+    assert(page[CRB_CTRL_REQ / 4] == CTRL_REQ_GO_IDLE);
+    assert(page[CRB_LOC_CTRL / 4] == LOC_CTRL_RELINQUISH);
+    /* The recovery command from the same client runs instead of meeting EBUSY. */
+    cancelled = 0;
+    finish = 1;
+    response_page[5] = TPM_HEADER_SIZE;
+    assert(crb_transmit(&t, cmd, sizeof(cmd), rsp, sizeof(rsp), &len) == 0);
+    assert(len == TPM_HEADER_SIZE && page[CRB_CTRL_CANCEL / 4] == 0);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "crb.c"
+            path.write_text('#include "' + str(REPO / "src/devc-tpm/crb.c") +
+                            '"\n' + platform)
+            binary = root / "crb"
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                            str(path), "-o", str(binary)], check=True,
+                           capture_output=True, text=True)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_tis_mock_register_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "tis-driver"
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                            str(REPO / "tests/test_tis_driver.c"), "-o", str(binary)],
+                           check=True, capture_output=True, text=True)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("TIS register tests passed", result.stdout)
+
+    def test_irq_probe_activation_and_polling_fallback(self):
+        header = r"""
+#include <stdint.h>
+#include <time.h>
+#define _NTO_INTR_FLAGS_NO_UNMASK 1
+#define _NTO_INTR_WAIT_FLAGS_UNMASK 2
+#define _NTO_TIMEOUT_INTR 4
+int InterruptAttachThread(int intr, unsigned flags);
+int InterruptDetach(int id);
+int InterruptWait(int flags, const uint64_t *timeout);
+int TimerTimeout(clockid_t id, uint32_t flags, const void *event,
+                 const uint64_t *ns, uint64_t *old);
+"""
+        platform = r"""
+#include <assert.h>
+static uint32_t page[1024];
+static int attach_error, wait_error, timer_error, detached, waited, attached, stuck_expect;
+static uint32_t int_bits = INT_DATA_AVAIL;
+static uint64_t ticks;
+uint64_t tpm_now_ms(void) { return ticks++; }
+void tpm_pause(void) {
+    assert(!attached);
+    ((uint8_t *)page)[TIS_ACCESS] = ACCESS_VALID | ACCESS_ACTIVE;
+}
+uint32_t tpm_be32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+int InterruptAttachThread(int intr, unsigned flags) {
+    assert(intr == 5 && flags == _NTO_INTR_FLAGS_NO_UNMASK);
+    assert(!attached);
+    if (attach_error) { errno = ENOSYS; return -1; }
+    attached = 1;
+    return 12;
+}
+int InterruptDetach(int id) {
+    assert(id == 12 && attached);
+    attached = 0;
+    detached++;
+    return 0;
+}
+int TimerTimeout(clockid_t id, uint32_t flags, const void *event,
+                 const uint64_t *ns, uint64_t *old) {
+    assert(id == CLOCK_MONOTONIC && flags == _NTO_TIMEOUT_INTR);
+    assert(event == NULL && old == NULL && *ns > 0 && *ns <= 10000000);
+    if (timer_error) { errno = EINVAL; return -1; }
+    return 0;
+}
+int InterruptWait(int flags, const uint64_t *timeout) {
+    assert(flags == _NTO_INTR_WAIT_FLAGS_UNMASK && timeout == NULL);
+    assert(attached);
+    waited++;
+    page[TIS_STS / 4] = (16 << 8) | STS_VALID | STS_DATA_AVAIL | (stuck_expect ? STS_EXPECT : 0);
+    if (wait_error) { errno = wait_error; return -1; }
+    page[TIS_INT_STATUS / 4] = int_bits;
+    return 0;
+}
+static int cancel(void *arg) { (void)arg; return 1; }
+int main(void) {
+    struct tpm t = {.regs = (volatile uint8_t *)page, .irq = 5, .irq_id = -1};
+    page[TIS_INTF_CAPS / 4] = INT_DATA_AVAIL | INT_STS_VALID;
+    page[TIS_INT_ENABLE / 4] = 0x18;
+    irq_setup(&t);
+    assert(t.irq_id == 12 && t.irq_tested);
+    assert(((uint8_t *)page)[TIS_INT_VECTOR] == 5);
+    assert(page[TIS_INT_ENABLE / 4] == (INT_GLOBAL | INT_DATA_AVAIL | INT_STS_VALID | 0x18));
+    t.deadline = 100;
+    assert(wait_sts(&t, STS_VALID | STS_DATA_AVAIL, 50) == 0);
+    assert(t.irq_seen && waited == 1);
+    t.cancelled = cancel;
+    page[TIS_STS / 4] = 0;
+    assert(wait_sts(&t, STS_DATA_AVAIL, 50) == EINTR && waited == 1);
+    t.cancelled = NULL;
+    wait_error = ETIMEDOUT;
+    irq_wait(&t, ticks + 20);
+    assert(t.irq_id == 12);
+    t.irq_seen = 0;
+    irq_wait(&t, ticks + 20);
+    assert(t.irq_id == 12 && detached == 0);
+    wait_error = 0;
+    irq_wait(&t, ticks + 20);
+    assert(t.irq_seen && t.irq_id == 12);
+    irq_detach(&t);
+    assert(t.irq_id == -1 && detached == 1 && !attached);
+    assert(!(page[TIS_INT_ENABLE / 4] & INT_GLOBAL));
+    attach_error = 1;
+    irq_setup(&t);
+    assert(t.irq_id == -1 && detached == 1);
+    attach_error = 0;
+    page[TIS_INTF_CAPS / 4] = 0;
+    irq_setup(&t);
+    assert(t.irq_id == -1 && detached == 2);
+    page[TIS_INTF_CAPS / 4] = INT_DATA_AVAIL;
+    irq_setup(&t);
+    wait_error = EIO;
+    irq_wait(&t, ticks + 20);
+    assert(t.irq_id == -1 && detached == 3);
+    irq_setup(&t);
+    timer_error = 1;
+    irq_wait(&t, ticks + 20);
+    assert(t.irq_id == -1 && detached == 4);
+    timer_error = 0;
+    wait_error = 0;
+    t.irq_disabled = 0;
+    t.irq_seen = 0;
+    uint8_t cmd[TPM_HEADER_SIZE] = {0}, rsp[TPM_BUFSIZE];
+    size_t len;
+    assert(tis_transmit(&t, cmd, sizeof(cmd), rsp, sizeof(rsp), &len) == EIO);
+    assert(t.irq_seen && !attached && t.irq_id == -1 && detached == 5);
+    t.irq_seen = 0;
+    wait_error = ETIMEDOUT;
+    assert(tis_transmit(&t, cmd, sizeof(cmd), rsp, sizeof(rsp), &len) == EIO);
+    assert(t.irq_disabled && !attached && t.irq_id == -1 && detached == 6);
+
+    /* A status-valid interrupt alone does not show that the data interrupt arrives. */
+    t.irq_disabled = 0;
+    t.irq_seen = 0;
+    wait_error = 0;
+    int_bits = INT_STS_VALID;
+    irq_setup(&t);
+    assert(t.irq_id == 12 && t.irq_enabled);
+    irq_wait(&t, ticks + 20);
+    assert(!t.irq_seen && t.irq_id == 12);
+    int_bits = INT_DATA_AVAIL;
+    irq_wait(&t, ticks + 20);
+    assert(t.irq_seen);
+    irq_detach(&t);
+    assert(!t.irq_enabled);
+    /* A command that fails before the TPM starts it does not disable interrupts. */
+    t.irq_seen = 0;
+    int_bits = INT_STS_VALID;
+    stuck_expect = 1;
+    assert(tis_transmit(&t, cmd, sizeof(cmd), rsp, sizeof(rsp), &len) == EIO);
+    assert(!t.irq_go && !t.irq_disabled && !t.irq_seen && !attached && t.irq_id == -1);
+    stuck_expect = 0;
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "sys").mkdir()
+            (root / "sys/neutrino.h").write_text(header)
+            source = root / "irq.c"
+            source.write_text('#define __QNXNTO__ 1\n#include "' +
+                              str(REPO / "src/devc-tpm/tis.c") + '"\n' + platform)
+            binary = root / "irq"
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(root), str(source), "-o", str(binary)],
+                           check=True, capture_output=True, text=True)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("IRQ 5 active", result.stderr)
+            self.assertIn("probe received no interrupt; using polling", result.stderr)
+
     def test_tis_and_crb_bound_the_whole_exchange_below_tool_watchdog(self):
         platform = r"""
 static uint64_t ticks;
@@ -493,7 +914,7 @@ int main(void) {
     uint8_t command[TPM_HEADER_SIZE] = {0}, response[TPM_BUFSIZE];
     size_t size = 0;
     int rc = TRANSMIT(&device, command, sizeof(command), response, sizeof(response), &size);
-    if (rc != ETIMEDOUT || size != 0 || ticks > TPM_COMMAND_TIMEOUT_MS + 10) return 1;
+    if (rc != ETIMEDOUT || size != 0 || ticks > TPM_COMMAND_TIMEOUT_MS + SLACK) return 1;
     ticks = 0;
     device.deadline = 10;
     registers[REGISTER / 4] = 0;
@@ -507,13 +928,15 @@ int main(void) {
                          "if (!(registers[TIS_STS / 4] & STS_GO))\n"
                          "    registers[TIS_STS / 4] = (16 << 8) | STS_VALID | STS_COMMAND_READY;",
                 "TRANSMIT": "tis_transmit", "REGISTER": "TIS_STS",
-                "WAIT": "wait_sts(&device, STS_DATA_AVAIL, 1000)",
+                "WAIT": "wait_sts(&device, STS_DATA_AVAIL, 1000)", "SLACK": "10",
             },
             "crb": {
                 "PAUSE": "registers[CRB_LOC_STS / 4] = LOC_STS_GRANTED;\n"
                          "registers[CRB_CTRL_REQ / 4] = 0;",
                 "TRANSMIT": "crb_transmit", "REGISTER": "CRB_CTRL_START",
                 "WAIT": "wait_reg(&device, CRB_CTRL_START, 1, 1, 1000)",
+                # The abort wait after the deadline stays well inside the tool watchdog.
+                "SLACK": "TIMEOUT_CANCEL_MS + 10",
             },
         }
         for interface, replacements in cases.items():

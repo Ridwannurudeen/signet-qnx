@@ -11,6 +11,92 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 class DemoTests(unittest.TestCase):
+    def test_reference_selects_broker_only_for_installed_policy(self):
+        result = self.functions(r'''
+guest() { eval "${*//\/proc\/boot\/secpol.bin/$WORK/policy}"; }
+signet-tpm() { printf '%s\n' "$TPM2TOOLS_TCTI" >> "$WORK/transports"; }
+fetch() { : > "$2"; }
+VERIFY=true
+reference "$WORK/reference.pcrs"
+touch "$WORK/policy"
+reference "$WORK/reference.pcrs"
+cat "$WORK/transports"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["device:/dev/tpm0", "tabrm:/dev/tpmrm0"])
+
+    def test_reference_and_quote_pin_v2_and_compare_files(self):
+        result = self.functions(r'''
+guest() { :; }
+VERIFY=verifier
+verifier() { printf '%s\n' "$*"; }
+reference "$WORK/reference.pcrs"
+quote "$WORK/reference.pcrs"
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commands = result.stdout.splitlines()
+        self.assertEqual(len(commands), 2)
+        self.assertTrue(all("--log-format 2" in line for line in commands))
+        self.assertIn("--reference-eventlog", commands[1])
+
+    def test_provision_appends_zero_boot_window_pcr(self):
+        def setup(root):
+            (root / "reference.pcrs").write_bytes(bytes(range(128)))
+        result = self.functions(r'''
+push() { cp "$1" "$WORK/upload"; }
+guest() { printf '%s\n' "$*"; }
+fetch() { printf x > "$2"; }
+step_provision
+test "$(wc -c < "$WORK/upload")" -eq 160
+tail -c 32 "$WORK/upload" | od -An -tu1
+''', setup)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("sha256:4,8,9,10,11", result.stdout)
+
+    def test_boot_window_requires_policy_refusal(self):
+        closed = bytes.fromhex("59bb32a3a269e39656f3aa7fcc829908bab6b6d01bdcfbcacc8274acf54c7aa2")
+        for status, error, pcr in ((0, "", closed), (1, "ERROR: Esys_Unseal(0x99D)", closed),
+                                  (1, "signet-tpm: watchdog expired", closed),
+                                  (1, "ERROR: Esys_Unseal(0x99D)", bytes(32))):
+            def setup(root):
+                (root / "pcr11").write_bytes(pcr)
+            result = self.functions(
+                'fetch() { cp "$WORK/pcr11" "$2"; }\n'
+                'guest() { case "$*" in *tpm2_pcrread*) return 0 ;; esac; printf \'%s\\n\' '
+                + shlex.quote(error) + f" >&2; return {status}; }}\nstep_boot_window\n", setup)
+            self.assertEqual(result.returncode == 0,
+                             status == 1 and "0x99D" in error and pcr == closed, result.stderr)
+
+    def test_attack_requires_valid_nonzero_policy_identifier(self):
+        for output, status, accepted in (
+            ("policy id:00000000\n", 0, False),
+            ("policy id:00000000 (immutable)\n", 0, False),
+            ("policy id:\n", 0, False),
+            ("policy id:not-hex\n", 0, False),
+            ("policy id:123456789\n", 0, False),
+            ("policy id:00000001\n", 0, False),
+            ("policy id:00000001 (mutable)\n", 0, False),
+            ("policy id:99ddcfe0 (immutable)\r\n", 0, True),
+            ("policy id:99ddcfe0 (immutable)\n", 0, True),
+            ("policy id:99ddcfe0 (immutable)\n", 7, False),
+        ):
+            with self.subTest(output=output, status=status):
+                def setup(root):
+                    (root / "query-output").write_text(output)
+                result = self.functions(r'''
+guest() {
+    case "$*" in
+    *secpol*) cat "$WORK/query-output"; return QUERY_STATUS ;;
+    *tpmprobe*) printf '/dev/tpm0: Operation not permitted\n' >&2; return 1 ;;
+    *) return 99 ;;
+    esac
+}
+quote() { echo authorized-quote; }
+step_attack
+'''.replace("QUERY_STATUS", str(status)), setup)
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                self.assertEqual("authorized-quote" in result.stdout, accepted)
+
     def functions(self, body, setup=None):
         source = (
             (REPO / "host/demo.sh").read_text().split('\nmkdir -p "$WORK"\ncase ')[0]
@@ -245,6 +331,8 @@ QNX_SDP="$WORK"
 bash() { :; }
 python3() { :; }
 boot() { :; }
+guest() { :; }
+fetch() { cp "$WORK/pcr11" "$2"; }
 reference() {
     case "$1" in
     *tampered*) cp "$WORK/candidate" "$1" ;;
@@ -254,20 +342,22 @@ reference() {
 reject_quote() { printf 'quote-rejected: %s\\n' "$1"; }
 gate_closed() { echo gate-closed; }
 gate_open() { :; }
+step_boot_window() { :; }
 quote() { :; }
 step_firmware
 """
-        for changed in (None, 32, 64, 96):
+        for changed in (None, 32, 64, 96, 128):
 
             def setup(root):
                 (root / "qnxsdp-env.sh").write_text(":\n")
                 original = bytes(range(128))
                 candidate = bytearray(original)
                 candidate[0] ^= 1
-                if changed is not None:
+                if changed is not None and changed < 128:
                     candidate[changed] ^= 1
                 (root / "reference-orig.pcrs").write_bytes(original)
                 (root / "candidate").write_bytes(candidate)
+                (root / "pcr11").write_bytes(bytes([changed == 128]) + bytes(31))
 
             with self.subTest(changed=changed):
                 result = self.functions(body, setup)

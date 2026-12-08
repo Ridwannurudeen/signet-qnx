@@ -6,7 +6,8 @@
  * A second write before the response is read fails with EBUSY. The dispatch loop is
  * single-threaded, so commands from different opens are serialised for free.
  *
- * Usage: devc-tpm [-a physaddr] [-i tis|crb] [-d path] [-v]
+ * Usage: devc-tpm [-a physaddr] [-i tis|crb] [-d path] [-q irq] [-v]
+ *   -q irq  TIS only: interrupt 1-15, used both as the QNX interrupt and the TIS SIRQ number.
  */
 #include <errno.h>
 #include <stdint.h>
@@ -16,6 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/neutrino.h>
 #include <sys/procmgr.h>
 
 struct tpm_ocb;
@@ -79,6 +81,28 @@ static void ocb_free(IOFUNC_OCB_T *ocb) {
 static iofunc_funcs_t ocb_funcs = {.nfuncs = _IOFUNC_NFUNCS, .ocb_calloc = ocb_calloc, .ocb_free = ocb_free};
 static iofunc_mount_t ocb_mount = {.funcs = &ocb_funcs};
 
+/* The dispatch thread is busy in transmit, so check the kernel's unblock bit there. */
+static int client_cancelled(void *arg) {
+    resmgr_context_t *ctp = arg;
+    struct _msg_info info;
+    return MsgInfo(ctp->rcvid, &info) == -1 || (info.flags & _NTO_MI_UNBLOCK_REQ) != 0;
+}
+
+static int tpm_unblock(resmgr_context_t *ctp, io_pulse_t *msg, RESMGR_OCB_T *ocb) {
+    (void)msg;
+    if (ocb != NULL) {
+        int status = iofunc_unblock(ctp, ocb->hdr.attr);
+        if (status != _RESMGR_DEFAULT) {
+            return status;
+        }
+    }
+    struct _msg_info info;
+    if (MsgInfo(ctp->rcvid, &info) == -1 || !(info.flags & _NTO_MI_UNBLOCK_REQ)) {
+        return _RESMGR_NOREPLY;
+    }
+    return EINTR;
+}
+
 static int tpm_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb) {
     int status = iofunc_write_verify(ctp, msg, &ocb->hdr, NULL);
     if (status != EOK) {
@@ -102,7 +126,11 @@ static int tpm_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb) 
         return EINVAL;
     }
     size_t rsp_len = 0;
+    tpm.cancel_arg = ctp;
     int err = tpm.transmit(&tpm, cmd, nbytes, ocb->rsp, sizeof(ocb->rsp), &rsp_len);
+    tpm.cancel_arg = NULL;
+    /* A command the TPM already completed is delivered even if the client was signalled
+     * meanwhile: dropping the response would leak the handles or sessions it created. */
     if (verbose) {
         fprintf(stderr, "devc-tpm: cc 0x%08x len %zu -> rc 0x%08x len %zu err %d\n", tpm_be32(cmd + 6),
                 nbytes, rsp_len >= TPM_HEADER_SIZE ? tpm_be32(ocb->rsp + 6) : 0, rsp_len, err);
@@ -140,7 +168,7 @@ static int tpm_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *ocb) {
 }
 
 static int usage(void) {
-    fprintf(stderr, "usage: devc-tpm [-a physaddr] [-i tis|crb] [-d path] [-v]\n");
+    fprintf(stderr, "usage: devc-tpm [-a physaddr] [-i tis|crb] [-d path] [-q irq] [-v]\n");
     return 2;
 }
 
@@ -148,8 +176,10 @@ int main(int argc, char **argv) {
     uint64_t base = TPM_DEFAULT_BASE;
     const char *iface = NULL;
     const char *path = "/dev/tpm0";
+    tpm.irq = -1;
+    tpm.cancelled = client_cancelled;
     int c;
-    while ((c = getopt(argc, argv, "a:i:d:v")) != -1) {
+    while ((c = getopt(argc, argv, "a:i:d:q:v")) != -1) {
         switch (c) {
         case 'a':
             base = strtoull(optarg, NULL, 0);
@@ -160,6 +190,18 @@ int main(int argc, char **argv) {
         case 'd':
             path = optarg;
             break;
+        case 'q': {
+            char *end;
+            errno = 0;
+            long irq = strtol(optarg, &end, 0);
+            /* The value is both the QNX interrupt number and the TIS SIRQ selector, a 4-bit
+             * field where 0 disables routing. */
+            if (errno != 0 || end == optarg || *end != '\0' || irq < 1 || irq > 15) {
+                return usage();
+            }
+            tpm.irq = (int)irq;
+            break;
+        }
         case 'v':
             verbose = 1;
             break;
@@ -180,6 +222,10 @@ int main(int argc, char **argv) {
         uint32_t id = *(volatile uint32_t *)(tpm.regs + TPM_INTERFACE_ID);
         iface = (id & 0xF) == TPM_INTERFACE_TYPE_CRB ? "crb" : "tis";
     }
+    if (tpm.irq >= 0 && strcmp(iface, "tis") != 0) {
+        fprintf(stderr, "devc-tpm: -q applies only to the tis interface\n");
+        return usage();
+    }
     int err = strcmp(iface, "crb") == 0 ? crb_init(&tpm) : tis_init(&tpm);
     if (err != 0) {
         fprintf(stderr, "devc-tpm: no %s TPM at 0x%llx: %s\n", iface, (unsigned long long)base,
@@ -195,6 +241,7 @@ int main(int argc, char **argv) {
     iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &connect_funcs, _RESMGR_IO_NFUNCS, &io_funcs);
     io_funcs.write = tpm_write;
     io_funcs.read = tpm_read;
+    io_funcs.unblock = tpm_unblock;
     iofunc_attr_init(&attr, S_IFCHR | 0600, NULL, NULL);
     attr.mount = &ocb_mount;
     resmgr_attr_t rattr;
@@ -205,6 +252,21 @@ int main(int argc, char **argv) {
     rattr.msg_max_size = TPM_BUFSIZE + 256;
     if (resmgr_attach(dpp, &rattr, path, _FTYPE_ANY, 0, &connect_funcs, &io_funcs, &attr) == -1) {
         perror("devc-tpm: resmgr_attach");
+        return 1;
+    }
+    unsigned deny = PROCMGR_AOP_DENY | PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT | PROCMGR_AOP_LOCK;
+    unsigned lock = PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT | PROCMGR_AOP_LOCK;
+    int ability_status = procmgr_ability(0, deny | PROCMGR_AID_MEM_PHYS, deny | PROCMGR_AID_IO,
+                                       deny | PROCMGR_AID_PATHSPACE, PROCMGR_AID_EOL);
+    /* Interrupts are attached from the dispatch thread only when -q was given; polled and
+     * CRB operation never need the ability. With -q it stays as granted, but locked. */
+    if (ability_status == EOK) {
+        ability_status = procmgr_ability(0, (tpm.irq < 0 ? deny : lock) | PROCMGR_AID_INTERRUPT,
+                                         PROCMGR_AID_EOL);
+    }
+    if (ability_status != EOK) {
+        fprintf(stderr, "devc-tpm: procmgr_ability: %s\n",
+                strerror(ability_status == -1 ? errno : ability_status));
         return 1;
     }
     printf("devc-tpm: %s interface at 0x%llx on %s\n", tpm.name, (unsigned long long)base, path);

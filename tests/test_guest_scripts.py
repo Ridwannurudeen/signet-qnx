@@ -14,11 +14,36 @@ import json
 import os
 from pathlib import Path
 import sys
+import stat
+import errno
 
 name = Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ["SIGNET_TEST_LOG"], "a") as log:
     log.write(json.dumps([name, *args]) + "\n")
+if name == "on":
+    assert args[:2] == ["-T", "signet_controller_t"]
+    assert stat.S_ISFIFO(os.fstat(0).st_mode)
+    try:
+        os.fstat(3)
+    except OSError as error:
+        assert error.errno == errno.EBADF
+    else:
+        raise AssertionError("unexpected key file descriptor")
+    os.execv(str(Path(sys.argv[0]).with_name(args[2])), args[2:])
+if name == "controller":
+    assert args[-2:] == ["--key-fd", "0"]
+    assert stat.S_ISFIFO(os.fstat(0).st_mode)
+    key = b""
+    while True:
+        chunk = os.read(0, 64)
+        if not chunk:
+            break
+        key += chunk
+    os.close(0)
+    assert len(key) == 32
+    assert not list(Path(os.environ["SIGNET_TEST_SHMEM"]).glob("signet-unseal.*"))
+    sys.exit(0)
 if name.startswith("tpm2_") and os.environ.get("SIGNET_TEST_OBJECT_STATE"):
     path = Path(os.environ["SIGNET_TEST_OBJECT_STATE"])
     state = json.loads(path.read_text())
@@ -130,6 +155,8 @@ elif name == "cat":
             sys.exit(1)
         print(os.environ["SIGNET_TEST_CONFIG"])
     else:
+        if not args:
+            sys.stdout.buffer.write(sys.stdin.buffer.read())
         for arg in args:
             sys.stdout.buffer.write(Path(arg).read_bytes())
 elif name == "stat":
@@ -160,7 +187,7 @@ elif name in ("tpm2_getrandom", "tpm2_unseal"):
     if "-o" in args:
         output.write_bytes(bytes(32))
     else:
-        sys.stdout.buffer.write(bytes(32))
+        sys.stdout.buffer.write(bytes(int(os.environ.get("SIGNET_TEST_KEY_SIZE", "32"))))
     if name == "tpm2_unseal" and os.environ.get("SIGNET_TEST_KEY_COLLISION"):
         Path(os.environ["SIGNET_TEST_KEY_COLLISION"]).touch()
     sys.exit(0)
@@ -215,7 +242,8 @@ class GuestScriptTests(unittest.TestCase):
             os.environ,
             PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
             SIGNET_TEST_LOG=str(self.log),
-            SIGNET_TEST_CONFIG="sha256:8,9,10",
+            SIGNET_TEST_CONFIG="sha256:8,9,10,11",
+            SIGNET_TEST_SHMEM=str(self.shmem),
             SIGNET_TEST_DATA=str(self.data),
             SIGNET_VM=str(self.root / "vm"),
             SIGNET_PORT="2232",
@@ -233,6 +261,7 @@ class GuestScriptTests(unittest.TestCase):
             "sleep",
             "signet-tpm",
             "controller",
+            "on",
             "tpm2_getcap",
             "tpm2_evictcontrol",
             "tpm2_createprimary",
@@ -248,6 +277,7 @@ class GuestScriptTests(unittest.TestCase):
             "tpm2_startauthsession",
             "tpm2_policypcr",
             "tpm2_unseal",
+            "tpm2_pcrextend",
         ):
             stub = self.bin / name
             stub.write_text(STUB)
@@ -290,7 +320,7 @@ class GuestScriptTests(unittest.TestCase):
 
     def test_reprovision_cleans_owned_sessions_and_switches_after_creation(self):
         reference = self.root / "reference"
-        reference.write_bytes(bytes(96))
+        reference.write_bytes(bytes(128))
         state_path = self.root / "object-state"
         self.env["SIGNET_TEST_OBJECT_STATE"] = str(state_path)
         state_path.write_text(json.dumps({"other_client_handles": ["0x80000000"],
@@ -310,7 +340,7 @@ class GuestScriptTests(unittest.TestCase):
 
     def provision_fixture(self, persistent):
         reference = self.root / "reference"
-        reference.write_bytes(bytes(96))
+        reference.write_bytes(bytes(128))
         state = self.root / "object-state"
         state.write_text(json.dumps({"other_client_handles": [], "persistent": persistent}))
         self.env["SIGNET_TEST_OBJECT_STATE"] = str(state)
@@ -372,7 +402,7 @@ class GuestScriptTests(unittest.TestCase):
         reference, out, _ = self.provision_fixture({})
         self.env["SIGNET_TEST_CONTENDER"] = json.dumps([
             "sh", str(self.root / "signet-provision"), str(reference),
-            str(self.root / "contender-out"), "sha256:8,9,10",
+            str(self.root / "contender-out"), "sha256:8,9,10,11",
         ])
         owner = self.run_script("image/bin/signet-provision", reference, out)
         code, error = json.loads((self.root / "contender.result").read_text())
@@ -440,7 +470,7 @@ exec /bin/mv "$@"
 
     def test_interrupted_reprovision_keeps_old_keys_and_enrollment(self):
         reference = self.root / "reference"
-        reference.write_bytes(bytes(96))
+        reference.write_bytes(bytes(128))
         state_path = self.root / "object-state"
         old = {"0x81000001": "old", "0x81010002": "old", "0x81010003": "old"}
         state_path.write_text(json.dumps({"other_client_handles": [], "persistent": old}))
@@ -460,7 +490,7 @@ exec /bin/mv "$@"
 
     def test_generation_commit_switches_enrollment_with_keys_on_interruption(self):
         reference = self.root / "reference"
-        reference.write_bytes(bytes(96))
+        reference.write_bytes(bytes(128))
         state = self.root / "object-state"
         state.write_text(json.dumps({"other_client_handles": [], "persistent": {}}))
         self.env["SIGNET_TEST_OBJECT_STATE"] = str(state)
@@ -481,7 +511,7 @@ exec /bin/mv "$@"
 
     def test_failed_cleanup_retries_only_remaining_owned_handles(self):
         reference = self.root / "reference"
-        reference.write_bytes(bytes(96))
+        reference.write_bytes(bytes(128))
         state = self.root / "object-state"
         state.write_text(json.dumps({"other_client_handles": ["0x80000000"], "persistent": {}}))
         self.env.update(SIGNET_TEST_OBJECT_STATE=str(state),
@@ -495,7 +525,7 @@ exec /bin/mv "$@"
 
     def test_unavailable_cleanup_retains_owned_receipts_without_plaintext(self):
         reference = self.root / "reference"
-        reference.write_bytes(bytes(96))
+        reference.write_bytes(bytes(128))
         state = self.root / "object-state"
         old = {"0x81000001": "old", "0x81010002": "old", "0x81010003": "old"}
         state.write_text(json.dumps({"other_client_handles": [], "persistent": old}))
@@ -515,7 +545,7 @@ exec /bin/mv "$@"
 
     def test_plaintext_is_created_only_in_shared_memory(self):
         reference = self.root / "reference"
-        reference.write_bytes(bytes(96))
+        reference.write_bytes(bytes(128))
         outputs = self.root / "key-outputs"
         self.env["SIGNET_TEST_KEY_OUTPUTS"] = str(outputs)
         for tool, args in (("signet-provision", (reference, self.root / "out")),
@@ -552,7 +582,6 @@ exec /bin/mv "$@"
 
     def test_provision_selection_and_reference_reach_policy_tool(self):
         for selection, length in (
-            ("sha256:8,9,10", 96), ("sha256:4,8,9,10", 128),
             ("sha256:8,9,10,11", 128), ("sha256:4,8,9,10,11", 160),
             ("sha256:8,9,10,11,12,13,14,15", 256),
             ("sha256:4,8,9,10,11,12,13,14,15", 288),
@@ -584,9 +613,31 @@ exec /bin/mv "$@"
                     ],
                 )
 
+    def test_provision_refuses_short_random_key_before_sealing(self):
+        reference = self.root / "reference"
+        reference.write_bytes(bytes(128))
+        self.env["SIGNET_TEST_KEY_SIZE"] = "31"
+        result = self.run_script("image/bin/signet-provision", reference, self.root / "out")
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(call[0] == "tpm2_create" for call in self.calls()))
+        self.assertFalse(list(self.shmem.glob("signet-provision.*")))
+
+    def test_provision_requires_zero_boot_window_reference(self):
+        for selection in ("sha256:8,9,10,11", "sha256:4,8,9,10,11", "sha256:8,11,15"):
+            with self.subTest(selection=selection):
+                reference = self.root / "reference"
+                pcrs = [int(value) for value in selection.split(":")[1].split(",")]
+                content = bytearray(32 * len(pcrs))
+                content[32 * pcrs.index(11) + 31] = 1
+                reference.write_bytes(content)
+                result = self.run_script("image/bin/signet-provision", reference, self.root / "out", selection)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("PCR 11 reference must be zero", result.stderr)
+                self.assertFalse(any(call[0].startswith("tpm2_") for call in self.calls()))
+
     def test_provision_preserves_foreign_objects_and_unloads_its_own(self):
         reference = self.root / "reference"
-        reference.write_bytes(bytes(96))
+        reference.write_bytes(bytes(128))
         state_path = self.root / "object-state"
         self.env["SIGNET_TEST_OBJECT_STATE"] = str(state_path)
         other_handles = ["0x80000000", "0x80000001"]
@@ -603,7 +654,7 @@ exec /bin/mv "$@"
                     "image/bin/signet-provision",
                     reference,
                     self.root / "provision",
-                    "sha256:8,9,10",
+                    "sha256:8,9,10,11",
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 state = json.loads(state_path.read_text())
@@ -642,18 +693,75 @@ exec /bin/mv "$@"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("key unsealed; starting controller", result.stdout)
         self.assertIn(
-            ["controller", "argument", str(self.shmem / "signet-key")], self.calls()
+            ["controller", "argument", "--key-fd", "0"], self.calls()
         )
         session = [call for call in self.calls() if call[0] == "tpm2_startauthsession"][-1]
         self.assertIn(["tpm2_flushcontext", session[session.index("-S") + 1]], self.calls())
         self.assertFalse((self.shmem / "signet-key").exists())
 
-    def test_gate_refuses_to_publish_over_an_existing_key(self):
-        self.env["SIGNET_TEST_KEY_COLLISION"] = str(self.shmem / "signet-key")
-        result = self.run_script("image/bin/signet-gate", "controller-must-not-start")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("key unsealed; starting", result.stdout)
-        self.assertFalse(any(call[0] == "controller-must-not-start" for call in self.calls()))
+    def test_gate_does_not_use_shared_key_path(self):
+        target = self.root / "unrelated"
+        target.write_text("preserved")
+        shared = self.shmem / "signet-key"
+        shared.symlink_to(target)
+        result = self.run_script("image/bin/signet-gate", "controller")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(shared.is_symlink())
+        self.assertEqual(target.read_text(), "preserved")
+
+    def test_gate_closes_boot_window_before_cleanup_and_controller(self):
+        result = self.run_script("image/bin/signet-gate", "controller")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [call for call in self.calls() if call[0].startswith("tpm2_") or call[0] == "controller"]
+        unseal = next(i for i, call in enumerate(calls) if call[0] == "tpm2_unseal")
+        self.assertEqual(calls[unseal + 1], ["tpm2_pcrextend", "11:sha256=" + hashlib.sha256(b"signet-boot-window-closed").hexdigest()])
+        self.assertEqual(calls[unseal + 2][0], "tpm2_flushcontext")
+        self.assertEqual(calls[-1], ["controller", "--key-fd", "0"])
+
+    def test_gate_secure_controller_transition_preserves_pipe(self):
+        for mode in ("secure", "open"):
+            with self.subTest(mode=mode):
+                self.log.unlink(missing_ok=True)
+                self.env["SIGNET_SECPOL"] = mode
+                result = self.run_script("image/bin/signet-gate", "controller", "argument")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(["on", "-T", "signet_controller_t", "controller", "argument", "--key-fd", "0"], self.calls())
+                self.assertIn(["controller", "argument", "--key-fd", "0"], self.calls())
+
+    def test_gate_without_policy_runs_the_controller_unconfined(self):
+        for mode in ("no", None):
+            with self.subTest(mode=mode):
+                self.log.unlink(missing_ok=True)
+                if mode is None:
+                    self.env.pop("SIGNET_SECPOL", None)
+                else:
+                    self.env["SIGNET_SECPOL"] = mode
+                result = self.run_script("image/bin/signet-gate", "controller")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(any(call[0] == "on" for call in self.calls()))
+                self.assertIn(["controller", "--key-fd", "0"], self.calls())
+
+    def test_gate_close_failure_does_not_retry_or_release_key(self):
+        self.env.update(TPM2TOOLS_TCTI="tabrm", SIGNET_TEST_WATCHDOG_TOOL="tpm2_pcrextend",
+                        SIGNET_TEST_WATCHDOG_STATE=str(self.root / "watchdog-count"),
+                        SIGNET_TEST_WATCHDOG_FAILURES="1")
+        result = self.run_script("image/bin/signet-gate", "controller")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(sum(call[0] == "tpm2_unseal" for call in self.calls()), 1)
+        self.assertNotIn(["signet-tpm", "--restart-broker"], self.calls())
+        self.assertFalse(any(call[0] == "controller" for call in self.calls()))
+        self.assertFalse(list(self.shmem.glob("signet-unseal.*")))
+
+    def test_gate_rejects_wrong_key_size_after_closing_boot_window(self):
+        for size in (0, 31, 33, 128):
+            with self.subTest(size=size):
+                self.log.unlink(missing_ok=True)
+                self.env["SIGNET_TEST_KEY_SIZE"] = str(size)
+                result = self.run_script("image/bin/signet-gate", "controller")
+                self.assertNotEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(any(call[0] == "controller" for call in self.calls()))
+                self.assertTrue(any(call[0] == "tpm2_pcrextend" for call in self.calls()))
+                self.assertFalse(list(self.shmem.glob("signet-unseal.*")))
 
     def test_gate_absent_key_retains_master_output(self):
         self.env["SIGNET_TEST_MISSING_KEY"] = "1"
@@ -847,7 +955,7 @@ exec /bin/mv "$@"
 
     def test_provision_capability_failure_stops_before_object_changes(self):
         reference = self.root / "reference"
-        reference.write_bytes(bytes(96))
+        reference.write_bytes(bytes(128))
         self.env["SIGNET_TEST_TPM_FAILURE"] = "tpm2_getcap"
         result = self.run_script(
             "image/bin/signet-provision", reference, self.root / "provision"
@@ -871,7 +979,7 @@ exec /bin/mv "$@"
         for selection in (
             "sha256:8,9,10", "sha256:4,8,9,10", "sha256:8,9,10,11",
             "sha256:4,8,9,10,11", "sha256:8,9,10,11,12,13,14,15",
-            "sha256:4,8,9,10,11,12,13,14,15",
+            "sha256:4,8,9,10,11,12,13,14,15", "sha256:11",
         ):
             with self.subTest(selection=selection):
                 result = self.run_script(
@@ -888,6 +996,36 @@ exec /bin/mv "$@"
         self.assertEqual(result.returncode, 2)
         self.assertEqual(self.calls(), before)
         self.assertFalse((self.root / "bad-quote").exists())
+
+    def test_quote_default_omits_boot_window_after_validating_configuration(self):
+        nonce = self.root / "nonce"
+        nonce.write_text("ab" * 32)
+        for configured, expected in (
+            ("sha256:8,9,10,11", "sha256:8,9,10"),
+            ("sha256:4,8,9,10,11", "sha256:4,8,9,10"),
+            ("sha256:8,11,15", "sha256:8,15"),
+        ):
+            with self.subTest(configured=configured):
+                self.env["SIGNET_TEST_CONFIG"] = configured
+                result = self.run_script("image/bin/signet-quote", nonce, self.root / "quote")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                quote = [call for call in self.calls() if call[0] == "tpm2_quote"][-1]
+                self.assertEqual(quote[quote.index("-l") + 1], expected)
+
+    def test_quote_rejects_invalid_original_configuration_and_empty_default(self):
+        nonce = self.root / "nonce"
+        nonce.write_text("ab" * 32)
+        for configured in ("sha256:11", "sha256:4,11", "sha256:8,11,11", "sha256:11,8", "sha256:8,,11", "sha256:8,11,", "sha256:8,011", "sha256:8,11; true"):
+            with self.subTest(configured=configured):
+                self.log.unlink(missing_ok=True)
+                self.env["SIGNET_TEST_CONFIG"] = configured
+                result = self.run_script("image/bin/signet-quote", nonce, self.root / "quote")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(any(call[0].startswith("tpm2_") for call in self.calls()))
+        self.log.unlink(missing_ok=True)
+        result = self.run_script("image/bin/signet-quote", nonce, self.root / "quote", "")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_active_generation_selects_matching_quote_and_gate_handles(self):
         state = self.data / "signet"
@@ -926,7 +1064,7 @@ exec /bin/mv "$@"
                 self.assertEqual(policy[policy.index("-l") + 1], selection)
 
     def test_gate_missing_or_invalid_config_never_calls_tpm_or_program(self):
-        for config in ("missing", "", "sha256:4", "sha256:4,8,9,10; true"):
+        for config in ("missing", "", "sha256:4", "sha256:8,9,10", "sha256:4,8,9,10; true"):
             with self.subTest(config=config):
                 self.env["SIGNET_TEST_CONFIG"] = config
                 result = self.run_script(
@@ -984,12 +1122,10 @@ exec /bin/mv "$@"
         self.assertFalse((vm / "local").exists())
         self.assertEqual(self.calls(), [])
 
-    def test_legacy_manifest_matches_master_and_broker_stays_foreground(self):
-        manifest = (REPO / "image/etc/signet/measure.list").read_bytes()
-        self.assertEqual(
-            hashlib.sha256(manifest).hexdigest(),
-            "33983ba87b61effdb4d11e4cd30e6644d8487d67fc061840a0d747c74abab750",
-        )
+    def test_manifest_covers_policy_selection_and_key_tools(self):
+        manifest = (REPO / "image/etc/signet/measure.list").read_text().splitlines()
+        for entry in ("10 /system/etc/signet/pcrs", "9 /system/bin/signet-provision", "9 /system/bin/signet-quote"):
+            self.assertEqual(manifest.count(entry), 1)
         config = json.loads((REPO / "image/etc/tabrm.cfg").read_text())
         self.assertIs(config["background"], False)
 
@@ -1000,12 +1136,12 @@ exec /bin/mv "$@"
         sdp.mkdir()
         (sdp / "qnxsdp-env.sh").write_text('export QNX_TARGET="$SIGNET_TEST_TARGET"\n')
         target = self.root / "target"
-        self.env.update(QNX_SDP=str(sdp), SIGNET_TEST_TARGET=str(target))
+        self.env.update(QNX_SDP=str(sdp), SIGNET_TEST_TARGET=str(target), SIGNET_SECPOL="no")
         for arch, mode, policy in (
-            ("x86_64", "uefi", "sha256:4,8,9,10"),
-            ("x86_64", "bios", "sha256:8,9,10"),
-            ("aarch64le", "uefi", "sha256:4,8,9,10"),
-            ("aarch64le", "raw", "sha256:8,9,10"),
+            ("x86_64", "uefi", "sha256:4,8,9,10,11"),
+            ("x86_64", "bios", "sha256:8,9,10,11"),
+            ("aarch64le", "uefi", "sha256:4,8,9,10,11"),
+            ("aarch64le", "raw", "sha256:8,9,10,11"),
         ):
             with self.subTest(arch=arch, mode=mode):
                 vm = self.root / f"{arch}-{mode}"
@@ -1033,15 +1169,7 @@ exec /bin/mv "$@"
                 self.assertNotIn("signet-tpm", files)
                 manifest = (vm / "local/signet-measure.list").read_bytes()
                 master = (REPO / "image/etc/signet/measure.list").read_bytes()
-                # Pin the exact manifest from 903199d, including comments/order.
-                self.assertEqual(
-                    hashlib.sha256(master).hexdigest(),
-                    "33983ba87b61effdb4d11e4cd30e6644d8487d67fc061840a0d747c74abab750",
-                )
-                if mode == "uefi":
-                    self.assertEqual(manifest, master + b"10 /system/etc/signet/pcrs\n")
-                else:
-                    self.assertEqual(manifest, master)
+                self.assertEqual(manifest, master)
                 self.assertIn(
                     f"etc/signet/measure.list={vm}/local/signet-measure.list", files
                 )
@@ -1075,6 +1203,62 @@ exec /bin/mv "$@"
                     )
                 else:
                     self.assertNotIn("tpm2_startup", startup)
+
+    def test_x86_default_secure_and_open_images_keep_typed_services(self):
+        sdp = self.root / "sdp"
+        sdp.mkdir()
+        (sdp / "qnxsdp-env.sh").write_text('export QNX_TARGET="$SIGNET_TEST_TARGET"\n')
+        target = self.root / "target"
+        (target / "x86_64/usr/bin").mkdir(parents=True)
+        (target / "x86_64/usr/bin/tpm2_fixture").touch()
+        self.env.update(QNX_SDP=str(sdp), SIGNET_TEST_TARGET=str(target), SIGNET_ARCH="x86_64", SIGNET_BOOT_MODE="bios")
+        for policy in ("secure", "open"):
+            with self.subTest(policy=policy):
+                if policy == "secure":
+                    self.env.pop("SIGNET_SECPOL", None)
+                else:
+                    self.env["SIGNET_SECPOL"] = policy
+                vm = self.root / policy
+                self.env["SIGNET_VM"] = str(vm)
+                result = self.run_script("image/build-image.sh")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                options = [call for call in self.calls() if call[0] == "mkqnximage"][-1]
+                self.assertIn("--secpol=" + policy, options)
+                self.assertIn("--policy=" + str(REPO / "image/secpol/signet.policy"), options)
+                profile = (vm / "local/snippets/profile.custom").read_text()
+                self.assertIn("tabrm:/dev/tpmrm0", profile)
+                self.assertNotIn("device:/dev/tpm0", profile)
+                startup = (vm / "local/snippets/post_start.custom").read_text()
+                for line in ("on -T devc_tpm_t -u 70:70 devc-tpm", "on -T signet_measure_t signet-measure /system/etc/signet/measure.list", f"SIGNET_SECPOL={policy} on -T signet_gate_t signet-gate signet-controller", "on -T tabrm_t tabrm -C /system/etc/tabrm.cfg"):
+                    self.assertIn(line, startup)
+                manifest = (vm / "local/signet-measure.list").read_bytes()
+                base = (REPO / "image/etc/signet/measure.list").read_bytes()
+                self.assertEqual(manifest, base + (b"10 /proc/boot/secpol.bin\n" if policy == "secure" else b""))
+                self.assertEqual((vm / "local/signet-pcrs").read_text(), "sha256:8,9,10,11\n")
+
+    def test_tpm_irq_is_a_valid_sirq_and_matches_the_policy(self):
+        sdp = self.root / "sdp"
+        sdp.mkdir()
+        (sdp / "qnxsdp-env.sh").write_text('export QNX_TARGET="$SIGNET_TEST_TARGET"\n')
+        target = self.root / "target"
+        (target / "x86_64/usr/bin").mkdir(parents=True)
+        (target / "x86_64/usr/bin/tpm2_fixture").touch()
+        self.env.update(QNX_SDP=str(sdp), SIGNET_TEST_TARGET=str(target), SIGNET_ARCH="x86_64",
+                        SIGNET_BOOT_MODE="bios", SIGNET_VM=str(self.root / "irq-vm"))
+        for policy, irq, accepted in (("secure", "5", True), ("open", "5", True),
+                                      ("secure", "7", False), ("open", "7", False),
+                                      ("no", "7", True), ("no", "15", True),
+                                      ("no", "0", False), ("no", "16", False),
+                                      ("no", "21", False), ("no", "five", False)):
+            with self.subTest(policy=policy, irq=irq):
+                self.env.update(SIGNET_SECPOL=policy, SIGNET_TPM_IRQ=irq)
+                result = self.run_script("image/build-image.sh")
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                if not accepted:
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    continue
+                startup = (self.root / "irq-vm/local/snippets/post_start.custom").read_text()
+                self.assertRegex(startup, rf"(?m)^(on -T devc_tpm_t -u 70:70 )?devc-tpm -q {irq}$")
 
     def test_ssh_ident_variable_reaches_mkqnximage(self):
         sdp = self.root / "sdp"

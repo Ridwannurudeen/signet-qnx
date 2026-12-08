@@ -29,11 +29,24 @@ struct tpm {
     uint32_t cmd_size;
     uint32_t rsp_size;
     uint64_t deadline;
+    int irq;
+    int irq_id;
+    int irq_tested;
+    int irq_disabled;
+    int irq_seen;
+    int irq_enabled;
+    int irq_go;
+    int (*cancelled)(void *arg);
+    void *cancel_arg;
     const char *name;
     /* Sends one whole command and collects one whole response. Returns an errno value. */
     int (*transmit)(struct tpm *t, const uint8_t *cmd, size_t len, uint8_t *rsp, size_t rsp_max,
                     size_t *rsp_len);
 };
+
+static inline int tpm_cancelled(struct tpm *t) {
+    return t->cancelled != NULL && t->cancelled(t->cancel_arg);
+}
 
 int tis_init(struct tpm *t);
 int crb_init(struct tpm *t);

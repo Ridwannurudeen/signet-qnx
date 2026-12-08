@@ -19,8 +19,11 @@
 9 /system/lib/libtss2-tctildr.so.1
 9 /system/bin/signet-measure
 9 /system/bin/signet-gate
+9 /system/bin/signet-provision
+9 /system/bin/signet-quote
 9 /system/bin/signet-controller
 # PCR 10: configuration and policy.
 10 /system/etc/signet/measure.list
+10 /system/etc/signet/pcrs
 10 /system/etc/tabrm.cfg
 10 /system/etc/startup/post_startup.sh

@@ -141,6 +141,30 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+EVENTLOG_V2_HEADER = "# signet-eventlog-v2\n"
+
+
+def eventlog_version(entries):
+    # A verifier pinned from an older commit returns a plain list, which is format 1.
+    version = getattr(entries, "version", 1)
+    require(version in (1, 2), "unsupported event log version")
+    return version
+
+
+def canonical_eventlog(entries):
+    """The exact bytes of a log with these entries: v2 logs start with the header line."""
+    header = EVENTLOG_V2_HEADER if eventlog_version(entries) == 2 else ""
+    return (
+        header + "".join(f"{p} {value.hex()} {path}\n" for p, value, path in entries)
+    ).encode("ascii")
+
+
+def log_format_args(entries):
+    """Pins the pinned verifier's replay format to the one the log declares."""
+    version = eventlog_version(entries)
+    return [] if version == 1 else ["--log-format", str(version)]
+
+
 def regular(path, directory=False):
     info = path.lstat()
     require(
@@ -473,9 +497,7 @@ def check_phase(root, phase, args, identity, verifier, api):
             all(re.fullmatch(ABSOLUTE_PATH, path) for _, _, path in entries),
             "event paths must be absolute file names",
         )
-        canonical_log = "".join(
-            f"{p} {value.hex()} {path}\n" for p, value, path in entries
-        ).encode("ascii")
+        canonical_log = canonical_eventlog(entries)
         require(
             read(root / "eventlog").replace(b"\r\n", b"\n") == canonical_log,
             "event log must contain only canonical measurement lines",
@@ -521,6 +543,7 @@ def check_phase(root, phase, args, identity, verifier, api):
             scratch,
             [
                 "reference",
+                *log_format_args(entries),
                 "--eventlog",
                 "eventlog",
                 "--pcrs",
@@ -533,6 +556,7 @@ def check_phase(root, phase, args, identity, verifier, api):
         replayed = read(scratch / "replayed.pcrs")
         quote = [
             "verify",
+            *log_format_args(entries),
             "--ak",
             "ak.pem",
             "--nonce-file",
@@ -637,9 +661,7 @@ def firmware_check_phase(root, phase, args, identity, verifier, api):
             all(re.fullmatch(ABSOLUTE_PATH, path) for _, _, path in entries),
             "event paths must be absolute file names",
         )
-        canonical_log = "".join(
-            f"{p} {value.hex()} {path}\n" for p, value, path in entries
-        ).encode("ascii")
+        canonical_log = canonical_eventlog(entries)
         require(
             read(root / "eventlog").replace(b"\r\n", b"\n") == canonical_log,
             "event log must contain only canonical measurement lines",
@@ -698,6 +720,7 @@ def firmware_check_phase(root, phase, args, identity, verifier, api):
             scratch,
             [
                 "reference",
+                *log_format_args(entries),
                 "--eventlog",
                 "eventlog",
                 "--pcrs",
@@ -711,6 +734,7 @@ def firmware_check_phase(root, phase, args, identity, verifier, api):
         )
         quote = [
             "verify",
+            *log_format_args(entries),
             "--efi-authenticode",
             args.efi_authenticode_sha256,
             "--ak",
@@ -823,9 +847,7 @@ def vtpm_check_phase(root, args, identity, verifier, api):
             all(re.fullmatch(ABSOLUTE_PATH, path) for _, _, path in entries),
             "event paths must be absolute file names",
         )
-        canonical_log = "".join(
-            f"{p} {value.hex()} {path}\n" for p, value, path in entries
-        ).encode("ascii")
+        canonical_log = canonical_eventlog(entries)
         require(
             read(root / "eventlog").replace(b"\r\n", b"\n") == canonical_log,
             "event log must contain only canonical measurement lines",
@@ -870,6 +892,7 @@ def vtpm_check_phase(root, args, identity, verifier, api):
             scratch,
             [
                 "reference",
+                *log_format_args(entries),
                 "--eventlog",
                 "eventlog",
                 "--pcrs",
@@ -889,6 +912,7 @@ def vtpm_check_phase(root, args, identity, verifier, api):
             scratch,
             [
                 "verify",
+                *log_format_args(entries),
                 "--require-signet-pcrs",
                 "--ak",
                 "ak.pem",

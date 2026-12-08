@@ -333,6 +333,12 @@ class GitOfflineTests(unittest.TestCase):
 
 
 class EvidenceTests(unittest.TestCase):
+    log_version = 1
+
+    @property
+    def verify_format(self):
+        return ["--log-format", "2"] if self.log_version == 2 else []
+
     @classmethod
     def setUpClass(cls):
         scratch = ROOT / "build"
@@ -364,7 +370,7 @@ class EvidenceTests(unittest.TestCase):
         cls.pcr9_paths = [
             line.split()[1] for line in manifest.splitlines() if line.startswith("9 ")
         ]
-        cls.original = (
+        cls.original = cls.versioned(
             [(8, hashlib.sha256(b"synthetic boot").digest(), "/proc/boot/startup")]
             + [
                 (9, hashlib.sha256(("synthetic " + path).encode()).digest(), path)
@@ -399,7 +405,7 @@ class EvidenceTests(unittest.TestCase):
         for index, phase in enumerate(EVIDENCE["PHASES"], 1):
             work = cls.shared / (phase + "-input")
             work.mkdir()
-            entries = list(cls.original)
+            entries = cls.versioned(cls.original)
             if phase == "tampered":
                 controller = next(
                     i
@@ -462,9 +468,17 @@ class EvidenceTests(unittest.TestCase):
         cls.key = None
         cls.suite.cleanup()
 
+    @classmethod
+    def versioned(cls, items):
+        """The entries as the pinned verifier's event log type, in this suite's format."""
+        entries = cls.api["EventLog"](items)
+        entries.version = cls.log_version
+        return entries
+
     @staticmethod
     def log(entries):
-        return "".join(f"{p} {value.hex()} {path}\n" for p, value, path in entries)
+        header = "# signet-eventlog-v2\n" if getattr(entries, "version", 1) == 2 else ""
+        return header + "".join(f"{p} {value.hex()} {path}\n" for p, value, path in entries)
 
     @classmethod
     def sign_quote(cls, work, nonce, values, selection=(8, 9, 10), suffix=b""):
@@ -822,6 +836,7 @@ class EvidenceTests(unittest.TestCase):
                 "-S",
                 str(self.shared / "signet-verify"),
                 "verify",
+                *self.verify_format,
                 "--ak",
                 "ak.pem",
                 "--nonce-file",
@@ -1424,6 +1439,7 @@ class EvidenceTests(unittest.TestCase):
                 "-S",
                 str(self.shared / "signet-verify"),
                 "verify",
+                *self.verify_format,
                 "--ak",
                 "ak.pem",
                 "--nonce-file",
@@ -1512,6 +1528,49 @@ class EvidenceTests(unittest.TestCase):
                 EVIDENCE["publish"](staged, output)
         self.assertFalse(output.exists())
         self.assertEqual(list(self.path.glob("." + output.name + ".stage-*")), [])
+
+
+class EvidenceV2Tests(EvidenceTests):
+    """The whole baseline suite again, with path-bound (version 2) event logs."""
+
+    log_version = 2
+
+    def test_v2_bundle_records_the_header_and_pins_the_replay_format(self):
+        for phase in EVIDENCE["PHASES"]:
+            log = (self.subject / phase / "eventlog").read_text()
+            self.assertTrue(log.startswith("# signet-eventlog-v2\n"), phase)
+        checks = json.loads((self.subject / "genuine" / "checks.json").read_text())
+        for key in ("reference", "verify_local", "verify_release"):
+            argv = checks[key]["argv"]
+            self.assertEqual(argv[1:3], ["--log-format", "2"], key)
+
+    def test_restored_event_path_change_rejected(self):
+        # The path is bound into the extended value, so the verifier's own replay
+        # already disagrees with the live PCRs; v1 logs reach the later comparison.
+        path = self.subject / "restored/eventlog"
+        path.write_bytes(
+            path.read_bytes().replace(b"/proc/boot/startup", b"/proc/boot/other")
+        )
+        self.rehash()
+        self.assertIn("reference expected exit 0", self.assert_rejected().stderr)
+
+    def test_stripping_the_header_cannot_downgrade_the_replay(self):
+        for phase in EVIDENCE["PHASES"]:
+            path = self.subject / phase / "eventlog"
+            text = path.read_text()
+            path.write_text(text.split("\n", 1)[1])
+        self.rehash()
+        self.assert_rejected()
+
+    def test_a_v1_log_cannot_stand_in_for_v2_measurements(self):
+        # Same files at the same paths, but the plain-digest replay yields other PCRs.
+        for phase in EVIDENCE["PHASES"]:
+            entries = self.api["read_eventlog"](self.subject / phase / "eventlog")
+            v1 = self.api["EventLog"](entries)
+            v1.version = 1
+            (self.subject / phase / "eventlog").write_text(self.log(v1))
+        self.rehash()
+        self.assert_rejected()
 
 
 if __name__ == "__main__":

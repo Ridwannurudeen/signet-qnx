@@ -173,10 +173,10 @@ for name, encoded in rows:
         raise SystemExit('invalid guest attestation artifact size')
     Path(sys.argv[2], name).write_bytes(data)
 PY
-python3 "$REPO/host/signet-verify" reference --eventlog "$SIGNET_WORK/eventlog" \
+python3 "$REPO/host/signet-verify" reference --log-format 2 --eventlog "$SIGNET_WORK/eventlog" \
     --pcrs "$SIGNET_WORK/pcrs.bin" -o "$SIGNET_WORK/replayed.pcrs"
 cmp "$SIGNET_WORK/replayed.pcrs" "$SIGNET_WORK/expected.pcrs"
-python3 "$REPO/host/signet-verify" verify --require-signet-pcrs --ak "$SIGNET_WORK/ak.pem" \
+python3 "$REPO/host/signet-verify" verify --log-format 2 --require-signet-pcrs --ak "$SIGNET_WORK/ak.pem" \
     --nonce-file "$SIGNET_WORK/nonce.hex" --quote "$SIGNET_WORK/quote.msg" \
     --sig "$SIGNET_WORK/quote.sig" --eventlog "$SIGNET_WORK/eventlog" \
     --expected "$SIGNET_WORK/expected.pcrs"

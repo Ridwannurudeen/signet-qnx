@@ -7,6 +7,8 @@
 #   quote      ask the guest for a quote over a fresh nonce and verify it on the host
 #   tamper     change one measured byte, reboot, and watch both checks refuse
 #   restore    put the byte back and show the system is trusted again
+#   attack     check root device denial and an authorized quote
+#   boot-window check a second key release is refused
 #   aarch64    run the aarch64 chain (raw loading by default; SIGNET_BOOT_MODE=uefi opts in)
 #   firmware-root run the UEFI demo, then flip and restore a kernel byte
 #
@@ -28,15 +30,17 @@ ARCH=${SIGNET_ARCH:-x86_64}
 BOOT_MODE=${SIGNET_BOOT_MODE:-$([ "$ARCH" = aarch64le ] && echo raw || echo bios)}
 export SIGNET_ARCH=$ARCH SIGNET_BOOT_MODE=$BOOT_MODE
 PCRS=sha256:8,9,10
+SEAL_PCRS=sha256:8,9,10,11
 EFI=()
 if [ "$BOOT_MODE" = uefi ]; then
     PCRS=sha256:4,8,9,10
+    SEAL_PCRS=sha256:4,8,9,10,11
     EFI=(--efi "$WORK/release.efi")
 fi
 SSH_KEY_OPT=()
 if [ -n "${SIGNET_SSH_KEY:-}" ]; then SSH_KEY_OPT=(-i "$SIGNET_SSH_KEY"); fi
 SSH="ssh ${SSH_KEY_OPT[@]} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p $PORT root@127.0.0.1"
-VERIFY=$REPO/host/signet-verify
+VERIFY=${SIGNET_VERIFY:-$REPO/host/signet-verify}
 
 guest() {
     local rc=0
@@ -44,7 +48,7 @@ guest() {
     local limit=60
     case $command in 'signet-provision '*) limit=300 ;; esac
     command=${command//\'/\'\\\'\'}
-    timeout --kill-after=5s "$((limit + 15))s" $SSH "timeout -k 5 $limit sh -c '$command'" || rc=$?
+    timeout --kill-after=5s "$((limit + 15))s" $SSH "TPM2TOOLS_TCTI=tabrm:/dev/tpmrm0 timeout -k 5 $limit sh -c '$command'" || rc=$?
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
         echo "signet-demo: guest command timed out on port $PORT" >&2
     fi
@@ -57,12 +61,14 @@ say() { printf '\n== %s\n' "$*"; }
 # Reads the live PCRs and the event log, replays one into the other, and writes the
 # reference file named by $1.
 reference() {
-    guest "TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_pcrread -o /tmp/signet-pcrs.bin $PCRS" >/dev/null
+    guest "if [ -f /proc/boot/secpol.bin ]; then
+        TPM2TOOLS_TCTI=tabrm:/dev/tpmrm0 signet-tpm tpm2_pcrread -o /tmp/signet-pcrs.bin $PCRS
+        else TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_pcrread -o /tmp/signet-pcrs.bin $PCRS; fi" >/dev/null
     fetch /dev/shmem/signet-eventlog "$WORK/eventlog"
     fetch /tmp/signet-pcrs.bin "$WORK/pcrs.bin"
     local efi=("${EFI[@]}")
     if [ "$#" -gt 1 ]; then efi=(--efi "$2"); fi
-    "$VERIFY" reference --eventlog "$WORK/eventlog" --pcrs "$WORK/pcrs.bin" "${efi[@]}" -o "$1"
+    "$VERIFY" reference --log-format 2 --eventlog "$WORK/eventlog" --pcrs "$WORK/pcrs.bin" "${efi[@]}" -o "$1"
 }
 
 # Asks for a quote over a fresh nonce and checks it against the reference named by $1.
@@ -75,9 +81,10 @@ quote() {
     fetch /tmp/signet-quote/quote.msg "$WORK/quote.msg" || return 2
     fetch /tmp/signet-quote/quote.sig "$WORK/quote.sig" || return 2
     fetch /tmp/signet-quote/eventlog "$WORK/quote-eventlog" || return 2
-    "$VERIFY" verify --ak "$WORK/ak.pem" --nonce-file "$WORK/nonce.hex" \
+    "$VERIFY" verify --log-format 2 --ak "$WORK/ak.pem" --nonce-file "$WORK/nonce.hex" \
         --quote "$WORK/quote.msg" --sig "$WORK/quote.sig" \
-        --eventlog "$WORK/quote-eventlog" --expected "$1" "${EFI[@]}" \
+        --eventlog "$WORK/quote-eventlog" --reference-eventlog "$WORK/reference-eventlog" \
+        --expected "$1" "${EFI[@]}" \
         2>"$WORK/verifier.err" || rc=$?
     cat "$WORK/verifier.err" >&2
     return "$rc"
@@ -131,7 +138,7 @@ capture() {
     local out="$SIGNET_CAPTURE_DIR/$1"
     mkdir -p "$SIGNET_CAPTURE_DIR"
     mkdir "$out" || return
-    guest "TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_pcrread -o /tmp/signet-pcrs.bin $PCRS" >/dev/null
+    guest "signet-tpm tpm2_pcrread -o /tmp/signet-pcrs.bin $PCRS" >/dev/null
     fetch /tmp/signet-pcrs.bin "$out/pcrs.bin"
     cp "$WORK/ak.pem" "$WORK/reference-orig.pcrs" "$WORK/key.fingerprint" "$WORK/nonce.hex" \
         "$WORK/quote.msg" "$WORK/quote.sig" "$WORK/quote-eventlog" "$VM/output/serial.log" "$out/"
@@ -164,8 +171,10 @@ step_reference() {
 
 step_provision() {
     say "provision: AK and a key sealed to the reference PCRs"
-    push "$WORK/reference.pcrs" /tmp/signet-reference.pcrs
-    guest "signet-provision /tmp/signet-reference.pcrs /tmp/signet-prov $PCRS"
+    cat "$WORK/reference.pcrs" > "$WORK/seal-reference.pcrs"
+    head -c 32 /dev/zero >> "$WORK/seal-reference.pcrs"
+    push "$WORK/seal-reference.pcrs" /tmp/signet-reference.pcrs
+    guest "signet-provision /tmp/signet-reference.pcrs /tmp/signet-prov $SEAL_PCRS"
     fetch /tmp/signet-prov/ak.pem "$WORK/ak.pem"
     fetch /tmp/signet-prov/key.fingerprint "$WORK/key.fingerprint"
     echo "sealed-key fingerprint: $(cat "$WORK/key.fingerprint")"
@@ -182,6 +191,7 @@ step_genuine() {
     say "genuine: boot the provisioned release, then quote against the reference"
     boot
     gate_open
+    step_boot_window
     quote "$WORK/reference-orig.pcrs"
     capture genuine
 }
@@ -223,8 +233,63 @@ step_restore() {
            sync'
     boot
     gate_open
+    step_boot_window
     quote "$WORK/reference-orig.pcrs"
     capture restored
+}
+
+step_boot_window() {
+    say "boot window: a second unseal must fail with policy refusal"
+    local rc=0
+    guest 'signet-gate signet-controller' >"$WORK/boot-window.out" 2>"$WORK/boot-window.err" || rc=$?
+    if [ "$rc" -ne 1 ] ||
+       ! grep -q '^ERROR: Esys_Unseal(0x99D)' "$WORK/boot-window.err" ||
+       grep -q '^signet-tpm:' "$WORK/boot-window.err"; then
+        cat "$WORK/boot-window.err" >&2
+        echo "signet-demo: FAIL, second unseal did not return policy refusal 0x99D" >&2
+        return 1
+    fi
+    guest 'signet-tpm tpm2_pcrread -o /tmp/signet-pcr11.bin sha256:11' >/dev/null
+    fetch /tmp/signet-pcr11.bin "$WORK/boot-window.pcr"
+    python3 - "$WORK/boot-window.pcr" <<'PY'
+import hashlib
+from pathlib import Path
+import sys
+
+closed = hashlib.sha256(bytes(32) + hashlib.sha256(b"signet-boot-window-closed").digest()).digest()
+if Path(sys.argv[1]).read_bytes() != closed:
+    sys.exit("signet-demo: FAIL, PCR 11 does not contain the boot-window close extension")
+PY
+    echo "boot-window closed: second unseal refused (0x99D)"
+}
+
+step_attack() {
+    say "attack: root direct device open is denied, authorized quote succeeds"
+    guest 'test "$(id -u)" = 0 && secpol -Q' >"$WORK/policy-id"
+    if ! python3 - "$WORK/policy-id" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+identifier = re.fullmatch(r"policy id:([0-9a-fA-F]{8}) \(immutable\)\r?\n?",
+                          Path(sys.argv[1]).read_text(encoding="ascii"))
+if identifier is None or int(identifier[1], 16) == 0:
+    sys.exit(1)
+PY
+    then
+        echo "signet-demo: FAIL, no active policy identifier" >&2
+        return 1
+    fi
+    local rc=0
+    guest 'LC_ALL=C tpmprobe /dev/tpm0' >"$WORK/attack.out" 2>"$WORK/attack.err" || rc=$?
+    if [ "$rc" -ne 1 ] ||
+       ! tr -d '\r' < "$WORK/attack.err" | grep -Fxq '/dev/tpm0: Operation not permitted'; then
+        cat "$WORK/attack.err" >&2
+        echo "signet-demo: FAIL, root device open did not return EPERM" >&2
+        return 1
+    fi
+    quote "$WORK/reference-orig.pcrs"
+    echo "root /dev/tpm0 open denied (EPERM); authorized quote passed"
 }
 
 step_firmware() {
@@ -242,7 +307,13 @@ step_firmware() {
         echo "signet-demo: FAIL, kernel tamper changed PCRs 8-10" >&2
         return 1
     fi
-    echo "only PCR 4 moved; PCRs 8-10 match the release"
+    guest 'signet-tpm tpm2_pcrread -o /tmp/signet-firmware-pcr11.bin sha256:11' >/dev/null
+    fetch /tmp/signet-firmware-pcr11.bin "$WORK/firmware-pcr11.bin"
+    if ! cmp -s "$WORK/firmware-pcr11.bin" <(head -c 32 /dev/zero); then
+        echo "signet-demo: FAIL, firmware rejection changed PCR 11 from the enrollment reference" >&2
+        return 1
+    fi
+    echo "only PCR 4 moved; PCRs 8-11 match the enrollment reference"
     reject_quote 'the firmware PCR 4 prediction does not match the quoted PCR digest'
     gate_closed
     capture firmware-tampered
@@ -253,6 +324,7 @@ step_firmware() {
     reference "$WORK/firmware-restored.pcrs"
     cmp "$WORK/firmware-restored.pcrs" "$WORK/reference-orig.pcrs"
     gate_open
+    step_boot_window
     quote "$WORK/reference-orig.pcrs"
     capture firmware-restored
 }
@@ -275,8 +347,10 @@ provision) step_provision ;;
 quote) step_quote ;;
 tamper) step_tamper ;;
 restore) step_restore ;;
+attack) step_attack ;;
+boot-window) step_boot_window ;;
 all|aarch64) all ;;
 firmware-root) all; step_firmware ;;
-*) echo "usage: $0 [build|reference|provision|quote|tamper|restore|all|aarch64|firmware-root]" >&2
+*) echo "usage: $0 [build|reference|provision|quote|tamper|restore|attack|boot-window|all|aarch64|firmware-root]" >&2
    exit 2 ;;
 esac

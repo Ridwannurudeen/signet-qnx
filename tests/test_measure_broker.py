@@ -1,4 +1,6 @@
 import pathlib
+import hashlib
+import os
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +16,7 @@ MEASURE = r"""
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <openssl/evp.h>
 #define SHA256_LEN 32
 #define ESYS_TR_PCR0 0
 #define ESYS_TR_PASSWORD 0
@@ -40,15 +43,22 @@ static int hash_file(const char *path, uint8_t *digest) {
 static TSS2_RC Esys_PCR_Extend(void *ctx, unsigned pcr, int a, int b, int c,
                               const TPML_DIGEST_VALUES *digest) {
     assert(ctx == esys && pcr == 8 && a == 0 && b == 0 && c == 0);
-    assert(digest->count == 1 && digest->digests[0].digest.sha256[0] == 42);
+    static const unsigned char want[32] = {
+        0xbc, 0x8c, 0xa5, 0xfc, 0xf3, 0x71, 0xd7, 0xad,
+        0xdf, 0xc7, 0x4b, 0x47, 0xfd, 0xc4, 0xa0, 0xc3,
+        0x56, 0x3c, 0xd5, 0xf3, 0x19, 0xf1, 0xfe, 0x29,
+        0x16, 0x89, 0xc5, 0x38, 0xb4, 0x2c, 0x02, 0x02
+    };
+    assert(digest->count == 1 && memcmp(digest->digests[0].digest.sha256, want, 32) == 0);
     submitted++; return scenario == 5 ? 42 : TSS2_RC_SUCCESS;
 }
 static int test_fprintf(FILE *stream, const char *format, ...) {
     if (stream == log_file) {
         log_writes++;
-        if ((scenario == 9 && log_writes == 1) ||
-            (scenario == 10 && log_writes == 17) ||
-            (scenario == 11 && log_writes == 34)) {
+        if ((scenario == 9 && log_writes == 2) ||
+            (scenario == 10 && log_writes == 18) ||
+            (scenario == 11 && log_writes == 35) ||
+            (scenario == 18 && log_writes == 1)) {
             errno = ENOSPC; return -1;
         }
     }
@@ -140,7 +150,8 @@ int main(int argc, char **argv) {
         assert(marker_closes == 0);
     }
     if (scenario == 12 || scenario == 13) assert(log_flushes == 1);
-    if (scenario >= 14) assert(submitted == 1 && measured == 1 && log_closes == 1);
+    if (scenario >= 14 && scenario <= 17) assert(submitted == 1 && measured == 1 && log_closes == 1);
+    if (scenario == 18) assert(submitted == 0 && measured == 0 && log_closes == 1 && marker_opens == 0);
     if (scenario == 14) assert(marker_opens == 0 && marker_closes == 0);
     if (scenario == 15 || scenario == 17) {
         assert(marker_opens == 1 && marker_closes == 0);
@@ -153,6 +164,14 @@ int main(int argc, char **argv) {
         assert(marker_opens == 1 && marker_closes == 1 && log_closes == 1);
         FILE *marker = fopen(COMPLETION_PATH, "r"); assert(marker != NULL);
         assert(fgetc(marker) == EOF && fclose(marker) == 0);
+        FILE *events = fopen("eventlog", "r"); assert(events != NULL);
+        char header[64]; assert(fgets(header, sizeof(header), events) != NULL);
+        assert(strcmp(header, "# signet-eventlog-v2\n") == 0);
+        if (scenario != 6) {
+            char record[128]; assert(fgets(record, sizeof(record), events) != NULL);
+            assert(strcmp(record, "8 2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a /measured\n") == 0);
+        }
+        assert(fgetc(events) == EOF && fclose(events) == 0);
     }
     return 0;
 }
@@ -263,6 +282,44 @@ class DirectMeasureAndBrokerTests(unittest.TestCase):
         cls.directory = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.directory.cleanup)
         root = pathlib.Path(cls.directory.name)
+        headers = root / "openssl"
+        headers.mkdir()
+        headers.joinpath("evp.h").write_text(r"""
+#ifndef TEST_EVP_H
+#define TEST_EVP_H
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+typedef struct { unsigned step; } EVP_MD_CTX;
+static inline EVP_MD_CTX *EVP_MD_CTX_new(void) { return calloc(1, sizeof(EVP_MD_CTX)); }
+static inline void EVP_MD_CTX_free(EVP_MD_CTX *ctx) { free(ctx); }
+static inline const void *EVP_sha256(void) { return NULL; }
+static inline int EVP_DigestInit_ex(EVP_MD_CTX *ctx, const void *md, void *engine) {
+    (void)md; (void)engine; assert(ctx->step == 0); return 1;
+}
+static inline int EVP_DigestUpdate(EVP_MD_CTX *ctx, const void *data, size_t n) {
+    if (ctx->step == 0) assert(n == 15 && memcmp(data, "signet-file-v1\0", n) == 0);
+    else if (ctx->step == 1) assert(n == 10 && memcmp(data, "/measured\0", n) == 0);
+    else { assert(ctx->step == 2 && n == 32); for (size_t i = 0; i < n; i++) assert(((const unsigned char *)data)[i] == 42); }
+    ctx->step++; return 1;
+}
+static inline int EVP_DigestFinal_ex(EVP_MD_CTX *ctx, unsigned char *out, unsigned *n) {
+    static const unsigned char digest[] = {0xbc,0x8c,0xa5,0xfc,0xf3,0x71,0xd7,0xad,0xdf,0xc7,0x4b,0x47,0xfd,0xc4,0xa0,0xc3,0x56,0x3c,0xd5,0xf3,0x19,0xf1,0xfe,0x29,0x16,0x89,0xc5,0x38,0xb4,0x2c,0x02,0x02};
+    assert(ctx->step == 3); memcpy(out, digest, 32); *n = 32; return 1;
+}
+static inline int EVP_Digest(const void *data, size_t n, unsigned char *out, unsigned *len, const void *md, void *engine) {
+    (void)data; (void)md; (void)engine; assert(n == 32);
+    memset(out, 42, 32); *len = 32; return 1;
+}
+#endif
+""")
+        headers.joinpath("crypto.h").write_text(r"""
+#include <stddef.h>
+static inline void OPENSSL_cleanse(void *data, size_t n) {
+    volatile unsigned char *p = data;
+    while (n--) *p++ = 0;
+}
+""")
         source = (REPO / "src/measure/signet-measure.c").read_text()
         measure = source[source.index("static int measure_file(") : source.index("static int by_name(")]
         main = source[source.index("int main(") :].replace("int main(", "static int measure_main(", 1)
@@ -276,10 +333,36 @@ class DirectMeasureAndBrokerTests(unittest.TestCase):
             path = root / (name + ".c")
             path.write_text(code)
             binary = root / name
-            result = subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", str(path), "-o", str(binary)], capture_output=True, text=True)
+            result = subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", str(root), str(path), "-o", str(binary)], capture_output=True, text=True)
             if result.returncode:
                 raise RuntimeError(result.stdout + result.stderr)
             cls.binaries[name] = binary
+
+        controller = root / "controller.c"
+        controller.write_text(
+            '#include <assert.h>\n#include <fcntl.h>\n'
+            '#include <errno.h>\n#include <unistd.h>\n'
+            'static ssize_t short_read(int fd, void *data, size_t n) {\n'
+            '    static int interrupted;\n'
+            '    if (!interrupted++) { errno = EINTR; return -1; }\n'
+            '    return read(fd, data, n > 5 ? 5 : n);\n}\n'
+            '#define read short_read\n'
+            '#define main controller_main\n'
+            '#include "' + str(REPO / "src/controller/signet-controller.c") + '"\n'
+            '#undef main\n'
+            'int main(int argc, char **argv) {\n'
+            '    int fd = argc == 3 && strcmp(argv[1], "--key-fd") == 0 ? atoi(argv[2]) : -1;\n'
+            '    int result = controller_main(argc, argv);\n'
+            '    if (fd >= 0 && result != 2) {\n'
+            '        errno = 0; assert(fcntl(fd, F_GETFD) == -1 && errno == EBADF);\n'
+            '    }\n'
+            '    return result;\n}\n'
+        )
+        binary = root / "controller"
+        result = subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", str(root), str(controller), "-o", str(binary)], capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError(result.stdout + result.stderr)
+        cls.binaries["controller"] = binary
 
     def run_scenario(self, name, scenario):
         with tempfile.TemporaryDirectory() as working:
@@ -288,6 +371,7 @@ class DirectMeasureAndBrokerTests(unittest.TestCase):
         return result.stderr
 
     def test_measure_direct_default_and_explicit_broker(self):
+        self.assertEqual(hashlib.sha256(b"signet-file-v1\x00/measured\x00" + bytes([42]) * 32).hexdigest(), "bc8ca5fcf371d7addfc74b47fdc4a0c3563cd5f319f1fe291689c538b42c0202")
         for scenario in (0, 1):
             with self.subTest(scenario=scenario):
                 self.run_scenario("measure", scenario)
@@ -299,6 +383,57 @@ class DirectMeasureAndBrokerTests(unittest.TestCase):
 
     def test_exclusion_does_not_submit_or_log(self):
         self.run_scenario("measure", 6)
+
+    def test_manifest_accepts_pcrs_8_to_15_except_the_gate_pcr(self):
+        source = (REPO / "src/measure/signet-measure.c").read_text()
+        defines = "\n".join(line for line in source.splitlines()
+                            if line.startswith("#define PCR_") or line.startswith("#define MAX_SKIP"))
+        manifest = source[source.index("static int load_exclusions("):source.index("int main(")]
+        program = r"""
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <limits.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+""" + defines + r"""
+static const char *skip_paths[MAX_SKIP];
+static unsigned skip_count;
+static unsigned seen[16], files;
+static int measure_file(unsigned pcr, const char *path) { (void)path; seen[pcr]++; files++; return 0; }
+static int measure_dir(unsigned pcr, const char *path) { (void)pcr; (void)path; return 0; }
+""" + manifest + r"""
+int main(int argc, char **argv) {
+    (void)argc;
+    int rc = measure_manifest(argv[1]);
+    printf("%d %u %u\n", rc, files, seen[11]);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source_file = root / "manifest.c"
+            source_file.write_text(program)
+            binary = root / "manifest"
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                            str(source_file), "-o", str(binary)], check=True,
+                           capture_output=True, text=True)
+            target = root / "file"
+            target.write_text("x")
+            for pcr, accepted in ((8, True), (10, True), (15, True), (7, False),
+                                  (11, False), (16, False)):
+                with self.subTest(pcr=pcr):
+                    (root / "list").write_text(f"{pcr} {target}\n")
+                    result = subprocess.run([str(binary), str(root / "list")],
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    status, files, gate = result.stdout.split()
+                    self.assertEqual(status == "0", accepted, result.stderr)
+                    self.assertEqual(files, "1" if accepted else "0")
+                    self.assertEqual(gate, "0")
+                    if pcr == 11:
+                        self.assertIn("PCR 11 is reserved for signet-gate", result.stderr)
 
     def test_eventlog_record_write_failures_do_not_count_or_complete(self):
         for scenario in (9, 10, 11):
@@ -313,6 +448,9 @@ class DirectMeasureAndBrokerTests(unittest.TestCase):
     def test_eventlog_close_failure_does_not_complete(self):
         self.run_scenario("measure", 14)
 
+    def test_eventlog_header_failure_does_not_submit_or_complete(self):
+        self.run_scenario("measure", 18)
+
     def test_completion_open_failure_preserves_other_invocation_marker(self):
         for scenario in (15, 17):
             with self.subTest(scenario=scenario):
@@ -320,6 +458,37 @@ class DirectMeasureAndBrokerTests(unittest.TestCase):
 
     def test_completion_close_failure_removes_owned_marker(self):
         self.run_scenario("measure", 16)
+
+    def test_controller_pipe_requires_exact_key_and_closes_descriptor(self):
+        for size in (0, 1, 31, 32, 33, 128):
+            with self.subTest(size=size):
+                read_fd, write_fd = os.pipe()
+                try:
+                    key = bytes(range(size))
+                    os.write(write_fd, key)
+                    os.close(write_fd)
+                    write_fd = -1
+                    result = subprocess.run([str(self.binaries["controller"]), "--key-fd", str(read_fd)], pass_fds=(read_fd,), capture_output=True, text=True, timeout=5)
+                finally:
+                    os.close(read_fd)
+                    if write_fd != -1:
+                        os.close(write_fd)
+                self.assertEqual(result.returncode, 0 if size == 32 else 1, result.stderr)
+                if size == 32:
+                    self.assertIn("key fingerprint " + "2a" * 8, result.stdout)
+                else:
+                    self.assertNotIn("armed", result.stdout)
+
+    def test_controller_retains_file_mode_and_rejects_invalid_descriptors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key = pathlib.Path(directory) / "key"
+            key.write_bytes(bytes(32))
+            result = subprocess.run([str(self.binaries["controller"]), str(key)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        for value in ("", "-1", "+1", " 1", "1x", "2147483648"):
+            with self.subTest(value=value):
+                result = subprocess.run([str(self.binaries["controller"]), "--key-fd", value], capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 2, result.stderr)
 
     def test_restart_follows_connected_pid_and_loaded_alias(self):
         for scenario in (0, 1):
