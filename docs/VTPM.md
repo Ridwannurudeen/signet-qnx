@@ -61,8 +61,9 @@ The image builder produces an ARM Hypervisor host with startup `-Q enable`.
 The runner boots it with QEMU `virtualization=on,gic-version=3`, and configures
 a GICv3 inner guest. The inner image carries Signet's driver, device TCTI and
 measurement program plus the installed TPM tools. A fresh nonce is embedded
-for the run. The guest reads PCRs, measures
-the selected Signet files and emits public attestation artifacts through a
+for the run. After checking its action, the guest starts its TPM through
+`signet-measure -S` and measures the selected Signet files. Provisioning then creates
+the keys; attestation reads the PCRs and emits public attestation artifacts through a
 dedicated console file. The host compares the live PCR replay with values
 predicted from the Signet files packed into the freshly built IFS (and
 `image/vtpm-guest.sh`), then verifies the nonce and signature.

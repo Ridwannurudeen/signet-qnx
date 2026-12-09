@@ -25,11 +25,7 @@ verify() {
 write_pins() { # $1 = output file: pin arguments (without --source) and the archive digest
     local archive
     archive=$(git -C "$SOURCE" -c tar.umask=0002 archive --format=tar "$COMMIT" | sha256sum | cut -d' ' -f1)
-    {
-        printf '%s ' "${pins[@]:2}"
-        echo
-        echo "# git -c tar.umask=0002 archive --format=tar $COMMIT | sha256sum: $archive"
-    } > "$1"
+    python3 -I "$REPO/host/write-evidence-pins.py" "$1" "$COMMIT" "$archive" "${pins[@]:2}"
 }
 rm -rf "$L3/captures" "$L3/bundle"
 mkdir -p "$L3/captures"

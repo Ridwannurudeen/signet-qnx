@@ -612,11 +612,8 @@ for profile in "${PROFILES[@]}"; do
     evidence pack --captures "$PRIVATE/captures" --output "$candidate/bundle" \
         --evidence-class recorded-local --source "$SIGNET_SOURCE" "${pins[@]}"
     evidence verify "$candidate/bundle" --source "$SIGNET_SOURCE" "${pins[@]}"
-    {
-        printf '%s ' "${pins[@]}"
-        echo
-        echo "# git -c tar.umask=0002 archive --format=tar $SIGNET_SOURCE_COMMIT | sha256sum: $ARCHIVE_SHA256"
-    } > "$candidate/pins.txt"
+    python3 -I "$REPO/host/write-evidence-pins.py" "$candidate/pins.txt" \
+        "$SIGNET_SOURCE_COMMIT" "$ARCHIVE_SHA256" "${pins[@]}"
     cp -- "$VM/local/build-ssh-ident.pub" "$candidate/build-ssh-ident.pub"
     if ! check_publishable "$candidate"; then
         echo "capture-evidence: $OUT is NOT publishable" >&2

@@ -101,8 +101,10 @@ the policy, provisioning and quoting use it too; with the policy, root's profile
 through the broker at `/dev/tpmrm0`. Provisioning and the gate track and flush their own sessions and
 transient objects; measurement and quoting allocate neither. An uncatchable kill
 between allocation and recording a handle can require manual recovery.
-Boot measures the image, runs the gate, then starts `tabrm` for third-party
-clients on `/dev/tpmrm0`; the gate does not require the broker.
+The standard image builder requires one non-excluded PCR 9 entry for every program
+it installs under `/system/bin`, including `/system/bin/tabrm` (installed from the
+SDP's `sbin/tabrm`). Boot measures the image, runs the gate, then starts `tabrm`
+for third-party clients on `/dev/tpmrm0`; the gate does not require the broker.
 
 The gate hands the key to the controller over an anonymous pipe on its standard input and
 does not use a fixed path for it (see the limits above for the short-lived temporary file).

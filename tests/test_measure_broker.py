@@ -22,6 +22,8 @@ MEASURE = r"""
 #define ESYS_TR_PASSWORD 0
 #define ESYS_TR_NONE 0
 #define TPM2_ALG_SHA256 11
+#define TPM2_SU_CLEAR 0
+#define TPM2_RC_INITIALIZE 0x100
 #define TSS2_RC_SUCCESS 0
 #define COMPLETION_PATH "completion"
 #define SIGNET_DEVICE_TCTI "device:/dev/tpm0"
@@ -31,7 +33,7 @@ typedef struct { unsigned count; struct { int hashAlg; union { uint8_t sha256[32
 static void *esys;
 static FILE *log_file;
 static unsigned measured;
-static int scenario, finalized, submitted;
+static int scenario, finalized, submitted, started;
 static int log_writes, log_flushes, log_closes, marker_opens, marker_closes;
 static const char *expected;
 static int is_skipped(const char *path) { (void)path; return scenario == 6; }
@@ -43,6 +45,7 @@ static int hash_file(const char *path, uint8_t *digest) {
 static TSS2_RC Esys_PCR_Extend(void *ctx, unsigned pcr, int a, int b, int c,
                               const TPML_DIGEST_VALUES *digest) {
     assert(ctx == esys && pcr == 8 && a == 0 && b == 0 && c == 0);
+    assert(started == (scenario >= 19));
     static const unsigned char want[32] = {
         0xbc, 0x8c, 0xa5, 0xfc, 0xf3, 0x71, 0xd7, 0xad,
         0xdf, 0xc7, 0x4b, 0x47, 0xfd, 0xc4, 0xa0, 0xc3,
@@ -116,6 +119,12 @@ static TSS2_RC Esys_Initialize(void **context, void *tcti, void *abi) {
     assert(context == &esys && tcti == NULL && abi == NULL);
     return scenario == 4 ? 42 : 0;
 }
+static TSS2_RC Esys_Startup(void *ctx, int startup) {
+    assert(ctx == esys && startup == TPM2_SU_CLEAR && scenario >= 19);
+    assert(!started && !submitted && !log_writes && !marker_opens);
+    started++;
+    return scenario == 20 ? TPM2_RC_INITIALIZE : scenario == 21 ? 42 : TSS2_RC_SUCCESS;
+}
 static void Esys_Finalize(void **context) {
     assert(context == &esys && finalized == 0 && access(COMPLETION_PATH, F_OK) == -1);
     finalized++;
@@ -137,9 +146,18 @@ int main(int argc, char **argv) {
     char *normal[] = {"measure", "-l", "eventlog", "manifest", NULL};
     char *broker[] = {"measure", "-T", "tabrm:/dev/custom-broker", "-l", "eventlog", "manifest", NULL};
     char *invalid[] = {"measure", NULL};
+    char *start[] = {"measure", "-S", "-l", "eventlog", "manifest", NULL};
     int rc = scenario == 8 ? measure_main(1, invalid) :
-        scenario == 1 ? measure_main(6, broker) : measure_main(4, normal);
-    assert(rc == (scenario == 8 ? 2 : scenario >= 2 && scenario != 6 ? 1 : 0));
+        scenario == 1 ? measure_main(6, broker) :
+        scenario >= 19 ? measure_main(5, start) : measure_main(4, normal);
+    int succeeds = scenario == 0 || scenario == 1 || scenario == 6 || scenario == 19 || scenario == 20;
+    assert(rc == (scenario == 8 ? 2 : succeeds ? 0 : 1));
+    assert(started == (scenario >= 19));
+    if (scenario == 19 || scenario == 20) assert(submitted == 1 && measured == 1);
+    if (scenario == 21) {
+        assert(!submitted && !log_writes && !marker_opens);
+        assert(access("eventlog", F_OK) == -1);
+    }
     assert((access(COMPLETION_PATH, F_OK) == 0) == (rc == 0 || scenario == 15 || scenario == 17));
     if (scenario != 3 && scenario != 4 && scenario != 8) assert(finalized == 2);
     if (scenario == 0 || scenario == 1) assert(submitted == 1 && measured == 1);
@@ -509,6 +527,11 @@ int main(int argc, char **argv) {
 
     def test_eventlog_header_failure_does_not_submit_or_complete(self):
         self.run_scenario("measure", 18)
+
+    def test_opt_in_vtpm_startup_precedes_measurement_and_fails_closed(self):
+        for scenario in (19, 20, 21):
+            with self.subTest(scenario=scenario):
+                self.run_scenario("measure", scenario)
 
     def test_completion_open_failure_preserves_other_invocation_marker(self):
         for scenario in (15, 17):

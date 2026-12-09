@@ -51,7 +51,6 @@ if count != 1:
 release = repo / 'build/vtpm-release'
 payload = {
     'devc-tpm': release / 'devc-tpm',
-    'tpmprobe': release / 'tpmprobe',
     'libtss2-tcti-device.so.0': release / 'libtss2-tcti-device.so.0',
     'signet-measure': release / 'signet-measure',
     'vtpm-guest.sh': repo / 'image/vtpm-guest.sh',

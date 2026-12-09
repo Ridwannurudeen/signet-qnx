@@ -48,8 +48,14 @@ fi
 
 # Every program the image installs under /system/bin must be measured into PCR 9.
 require_measured() {
-    grep -qxF "9 /system/bin/$1" "$REPO/image/etc/signet/measure.list" || {
-        echo "$1 is not in image/etc/signet/measure.list" >&2
+    # Check the effective manifest that the image actually installs. An explicit
+    # exclusion wins at runtime regardless of where it appears in the file.
+    awk -v path="/system/bin/$1" '
+        /^!/ { sub(/^![[:space:]]*/, ""); if ($1 == path) excluded=1; next }
+        !/^#/ && $2 == path { records++; if (NF == 2 && $1 == "9") pcr9++ }
+        END { exit !(records == 1 && pcr9 == 1 && !excluded) }
+    ' "$VM/local/signet-measure.list" || {
+        echo "$1 is not in image/etc/signet/measure.list as one non-excluded PCR 9 entry" >&2
         exit 1
     }
 }
@@ -68,6 +74,7 @@ require_measured() {
     # library as libtcti_tabrm.so.1, so install it under both names.
     echo "lib/libtss2-tcti-tabrm.so.0=lib/libtcti_tabrm.so.1"
     echo "lib/dll/tabrm_rm_mod_intel.so=lib/dll/tabrm_rm_mod_intel.so"
+    require_measured tabrm
     echo "[perms=0755] bin/tabrm=sbin/tabrm"
     for f in "$QNX_TARGET"/"$ARCH"/usr/bin/tpm2_*; do
         case $f in *.sym) continue ;; esac

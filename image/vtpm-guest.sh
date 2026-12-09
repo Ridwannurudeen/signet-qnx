@@ -15,9 +15,6 @@ umask 077
 export TPM2TOOLS_TCTI=device:/dev/tpm0
 OUT=/dev/shmem
 cd "$OUT"
-devc-tpm -a 0x21000000 -i tis
-tpmprobe
-
 IFS=' ' read -r action nonce hold < /proc/boot/vtpm-input
 # An optional third field holds the guest for that many seconds before it touches the TPM.
 # The two-guest run sets it so both guests have started before either one finishes.
@@ -28,6 +25,26 @@ if [ -n "$hold" ]; then
     [ "$hold" -le 120 ] || { echo "SIGNET VTPM FAILED: hold is at most 120 seconds" >&2; exit 1; }
     sleep "$hold"
 fi
+case "$action" in
+provision) ;;
+attest)
+    if [ "${#nonce}" -ne 64 ]; then
+        echo "SIGNET VTPM FAILED: nonce must be 32 bytes" >&2
+        exit 1
+    fi
+    case "$nonce" in
+        *[!0-9a-f]*) echo "SIGNET VTPM FAILED: nonce must be lowercase hex" >&2; exit 1 ;;
+    esac
+    ;;
+*)
+    echo "SIGNET VTPM FAILED: unknown action '$action'" >&2
+    exit 1
+    ;;
+esac
+
+# Start and measure with the existing boot-owned measurer, not an extra probe.
+devc-tpm -a 0x21000000 -i tis
+signet-measure -S -T "$TPM2TOOLS_TCTI" -l "$OUT/eventlog" /proc/boot/vtpm-measure.list
 case "$action" in
 provision)
     tpm2_createek -c ek.ctx -G rsa -u ek.pub >/dev/null
@@ -46,14 +63,6 @@ provision)
     printf '\nSIGNET VTPM PROVISION READY\n'
     ;;
 attest)
-    if [ "${#nonce}" -ne 64 ]; then
-        echo "SIGNET VTPM FAILED: nonce must be 32 bytes" >&2
-        exit 1
-    fi
-    case "$nonce" in
-        *[!0-9a-f]*) echo "SIGNET VTPM FAILED: nonce must be lowercase hex" >&2; exit 1 ;;
-    esac
-    signet-measure -T "$TPM2TOOLS_TCTI" -l "$OUT/eventlog" /proc/boot/vtpm-measure.list
     tpm2_pcrread -o pcrs.bin sha256:8,9,10
     tpm2_quote -c 0x81010002 -l sha256:8,9,10 -q "$nonce" -g sha256 -m quote.msg -s quote.sig >/dev/null
     for name in quote.msg quote.sig eventlog pcrs.bin; do
@@ -62,9 +71,5 @@ attest)
         printf '\n'
     done
     echo 'SIGNET VTPM QUOTE READY'
-    ;;
-*)
-    echo "SIGNET VTPM FAILED: unknown action '$action'" >&2
-    exit 1
     ;;
 esac

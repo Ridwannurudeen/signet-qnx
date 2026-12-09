@@ -228,7 +228,11 @@ export check). The script prints the public pins, not the private EFI digest. It
   baked phase images (provision, genuine, tampered, restored) are produced;
 - runs `capture` for each phase, then `pack` and `verify`, and writes the pins to
   `pins.txt`: the pin arguments on the first line, without `--source`, and the
-  SHA-256 of `git -c tar.umask=0002 archive --format=tar <commit>` on the second;
+  SHA-256 of `git -c tar.umask=0002 archive --format=tar <commit>` on the second.
+  All five profiles write a complete pin file privately and rename it into place on
+  the same filesystem. A write failure does not leave a partial `pins.txt`. This
+  guarantees file replacement, not an atomic bundle-plus-pins update for every profile;
+  publish only after the producer exits zero;
 - requires the publish directory `$SIGNET_EVIDENCE/<profile>`, which must not
   exist beforehand, to end up holding exactly `bundle/` (with only the files its
   manifest lists), `pins.txt` and `build-ssh-ident.pub`, and to name none of the

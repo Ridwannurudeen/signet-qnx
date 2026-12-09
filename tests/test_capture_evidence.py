@@ -185,6 +185,8 @@ class CaptureEvidenceTests(unittest.TestCase):
         self.source = self.root / "source"
         (self.source / "host").mkdir(parents=True)
         shutil.copy(REPO / SCRIPT, self.source / SCRIPT)
+        pins_writer = "host/write-evidence-pins.py"
+        shutil.copy(REPO / pins_writer, self.source / pins_writer)
         shutil.copy(
             REPO / "host/validate-pubkey.py", self.source / "host/validate-pubkey.py"
         )

@@ -34,7 +34,10 @@ The outer emulated TPM seals the daemon's stored state; the guest never sees it.
 
 ## Set up the lab
 
-Use Signet commit `ff200dc`; run commands from its repository root.
+Use the Signet source revision that contains this guide and run commands from
+its repository root. For a release bundle, use the exact source commit in its
+independently obtained `pins.txt`. The earlier walkthrough at `ff200dc` used a
+different guest startup sequence; it is not the revision for these commands.
 Use Bash on an x86_64 Linux host (the helpers target Ubuntu 24.04) and keep the
 same shell for all Linux commands. Do not run `set -e` in it; the helper scripts
 set their own error handling, and a failed check would close your terminal.
@@ -194,7 +197,7 @@ image's `Target type: qvm` summary and the line `For full list of options, run
 `make -B ARCH=aarch64le OUT=build/vtpm-release`, builds the vdev, and uses
 `mkqnximage --type=qemu --arch=aarch64le --qvm=yes` for the Hypervisor host.
 It creates an inner `--type=qvm` image and assembles one `mkifs -nn` image per
-phase, each with the TPM driver, device TCTI, TPM tools, `tpmprobe`, `signet-measure`,
+phase, each with the TPM driver, device TCTI, TPM tools, `signet-measure`,
 `image/vtpm-guest.sh` and an input file naming the action (`provision` or
 `attest`) and, for quote phases, a new nonce. The
 tampered image changes one message string in `signet-measure`. The builder also
@@ -266,8 +269,9 @@ quote boots use that AK, each with its own nonce:
 # Every boot
 export TPM2TOOLS_TCTI=device:/dev/tpm0
 cd /dev/shmem
+# After checking the requested action, optional hold and (for attest) nonce:
 devc-tpm -a 0x21000000 -i tis
-tpmprobe
+signet-measure -S -T "$TPM2TOOLS_TCTI" -l /dev/shmem/eventlog /proc/boot/vtpm-measure.list
 # Provision boot
 tpm2_createek -c ek.ctx -G rsa -u ek.pub
 tpm2_evictcontrol -C o -c ek.ctx 0x81010000
@@ -277,13 +281,16 @@ tpm2_evictcontrol -C o -c ak.ctx 0x81010002
 tpm2_flushcontext -t
 tpm2_readpublic -c 0x81010002 -f pem -o ak.pem -q ak.qname
 # Quote boots, with that boot's nonce in $nonce
-signet-measure -T "$TPM2TOOLS_TCTI" -l /dev/shmem/eventlog /proc/boot/vtpm-measure.list
 tpm2_pcrread -o pcrs.bin sha256:8,9,10
 tpm2_quote -c 0x81010002 -l sha256:8,9,10 -q "$nonce" -g sha256 -m quote.msg -s quote.sig
 ```
 
 `devc-tpm` exposes `/dev/tpm0`; the device TCTI carries the TPM tools' requests
-through it. The quote signs the selected PCR digest and nonce with the AK.
+through it. The inner guest uses `signet-measure -S` to issue TPM2_Startup(CLEAR)
+and extend its four selected files before provisioning or quoting. It does not
+package or run a separate probe. The host checks these measurements against its
+build-time reference; this is not independent authentication of the boot code
+before it runs. The quote signs the selected PCR digest and nonce with the AK.
 
 The runner extracts `ak.pem`, `ak.name` and `ak.qname` after the provision boot,
 and `quote.msg`, `quote.sig`, `eventlog` and `pcrs.bin` after each quote boot,

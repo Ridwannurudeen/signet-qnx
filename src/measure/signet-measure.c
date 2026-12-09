@@ -14,7 +14,8 @@
  * Any unreadable file stops the run: the PCRs then can never match the reference, which is
  * the fail-closed outcome.
  *
- * Usage: signet-measure [-T tcti] [-l log] manifest
+ * Usage: signet-measure [-S] [-T tcti] [-l log] manifest
+ * -S initializes a fresh vTPM before measurement (not for firmware-started hosts).
  */
 #include <dirent.h>
 #include <errno.h>
@@ -267,9 +268,13 @@ int main(int argc, char **argv) {
     }
     const char *tcti_conf = SIGNET_DEVICE_TCTI;
     const char *log_path = "/dev/shmem/signet-eventlog";
+    int startup = 0;
     int c;
-    while ((c = getopt(argc, argv, "T:l:")) != -1) {
+    while ((c = getopt(argc, argv, "ST:l:")) != -1) {
         switch (c) {
+        case 'S':
+            startup = 1;
+            break;
         case 'T':
             tcti_conf = optarg;
             break;
@@ -281,7 +286,7 @@ int main(int argc, char **argv) {
         }
     }
     if (optind != argc - 1) {
-        fprintf(stderr, "usage: signet-measure [-T tcti] [-l log] manifest\n");
+        fprintf(stderr, "usage: signet-measure [-S] [-T tcti] [-l log] manifest\n");
         return 2;
     }
 
@@ -295,6 +300,15 @@ int main(int argc, char **argv) {
     if (rc != TSS2_RC_SUCCESS) {
         fprintf(stderr, "signet-measure: Esys_Initialize: rc 0x%x\n", rc);
         return 1;
+    }
+    if (startup) {
+        rc = Esys_Startup(esys, TPM2_SU_CLEAR);
+        if (rc != TSS2_RC_SUCCESS && rc != TPM2_RC_INITIALIZE) {
+            fprintf(stderr, "signet-measure: TPM2_Startup: rc 0x%x\n", rc);
+            Esys_Finalize(&esys);
+            Tss2_TctiLdr_Finalize(&tcti);
+            return 1;
+        }
     }
     log_file = fopen(log_path, "w");
     if (log_file == NULL) {

@@ -157,7 +157,9 @@ class VtpmBuildTests(unittest.TestCase):
         # four phase images (provision/genuine/tampered/restored), three fresh nonces,
         # and the tampered image carrying a modified signet-measure.
         for phase in ("provision", "genuine", "tampered", "restored"):
-            self.assertTrue((self.work / f"inner-{phase}.build").exists())
+            phase_build = self.work / f"inner-{phase}.build"
+            self.assertTrue(phase_build.exists())
+            self.assertNotIn("tpmprobe", phase_build.read_text())
         for phase in ("genuine", "tampered", "restored"):
             self.assertTrue(re.match(r"[0-9a-f]{64}\n", (self.work / f"nonce-{phase}.hex").read_text()))
         self.assertIn("vtpm-input", (self.work / "inner-genuine.build").read_text())
