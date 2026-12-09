@@ -34,10 +34,10 @@ The outer emulated TPM seals the daemon's stored state; the guest never sees it.
 
 ## Set up the lab
 
-Use the Signet source revision that contains this guide and run commands from
-its repository root. For a release bundle, use the exact source commit in its
-independently obtained `pins.txt`. The earlier walkthrough at `ff200dc` used a
-different guest startup sequence; it is not the revision for these commands.
+For this walkthrough, use Signet commit `d76cb3f8eed836f6511611b184b5c7db66f77edf`
+and run commands from its repository root. It implements the guest startup shown below;
+the earlier walkthrough at `ff200dc` did not. For offline verification of a release
+bundle, use the source commit in that bundle's independently obtained `pins.txt`.
 Use Bash on an x86_64 Linux host (the helpers target Ubuntu 24.04) and keep the
 same shell for all Linux commands. Do not run `set -e` in it; the helper scripts
 set their own error handling, and a failed check would close your terminal.
