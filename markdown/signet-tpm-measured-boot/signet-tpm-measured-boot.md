@@ -11,10 +11,10 @@ feedback_link: https://github.com/qnx/codelabs/issues
 
 # TPM measured boot on QNX with Signet
 
-> **Version note.** This tutorial targets Signet commit `2d3f709`, before the boot-window PCR 11
-> and the security policy were added. On later commits `signet-provision` requires a PCR 11
-> reference and the image seals to PCRs 8,9,10,11 (or 4,8,9,10,11 on UEFI), so the sealing
-> commands below fail there. [docs/codelab.md](../../docs/codelab.md) follows the current code.
+> **Version note.** This tutorial follows the Signet source tree it ships in. The image seals to
+> PCRs 8,9,10,11 (4,8,9,10,11 on UEFI) and the event log carries each file's path, so the
+> commands below set both up. The standalone lab in [docs/codelab.md](../../docs/codelab.md)
+> covers the same ground in a shorter form.
 
 ## Overview
 
@@ -27,9 +27,12 @@ The lab uses QEMU and a software TPM. It does not need a physical TPM. The walkt
 assumes a trusted initial image and attestation key; its security limits are described in
 the final step.
 
-The default BIOS path of this lab has been walked end to end in QEMU exactly as written.
-The optional firmware section has not been walked in this format. Use a current Signet
-master checkout; do not use an older checkout for these steps.
+The default BIOS path of this lab was walked end to end in QEMU on an earlier commit of
+this tree. The commands changed since then (path-bound log format, PCR 11, security
+policy) are checked against this checkout's scripts by
+`tests/test_codelab_host_preparation.py` but have not been walked again in full.
+The optional firmware section has not been walked in this format. Use the checkout this file
+ships in; do not use an older one for these steps.
 
 You will follow this path:
 
@@ -45,7 +48,7 @@ After the gate: tabrm -> device TCTI -> /dev/tpm0 (shared clients)
 
 ## Set up the lab
 
-Use a current Signet master checkout. Run the following
+Use the Signet checkout this file ships in. Run the following
 commands in a Bash shell on a Linux host from the checkout root, and keep
 that shell open. Commands sent by `lab_guest` run on the QNX guest.
 
@@ -461,7 +464,7 @@ every boot's runtime files and this lab's own artifacts stay private to you:
   umask 022
   bash host/build-swtpm.sh
   make ARCH="$SIGNET_ARCH"
-  bash image/build-image.sh
+  SIGNET_SECPOL=no bash image/build-image.sh
 )
 bash host/run-vm.sh > "$ALLOCATION/boot-initial.log" 2>&1
 ```
@@ -470,6 +473,12 @@ The image builder uses the SDP's TCG libraries and tools together with Signet's 
 TCTI, measurement program, gate and controller. `host/run-vm.sh` connects QEMU's TIS
 TPM interface to the software TPM. It keeps TPM state in `$SIGNET_VM/tpm` across the
 reboots in this lab. Wait for the guest to finish booting before using SSH.
+
+On x86_64 `build-image.sh` applies the Signet security policy by default
+(`SIGNET_SECPOL=secure`), which denies root the `/dev/tpm0` device. The commands below
+read the TPM as root through `device:/dev/tpm0`, so this lab builds without the policy
+(`SIGNET_SECPOL=no`). [docs/measurement.md](../../docs/measurement.md) describes the
+policy and the `tabrm:/dev/tpmrm0` path that root uses with it.
 
 The startup sequence is in `image/snippets/post_start.custom`: start the driver,
 measure the manifest directly through `device:/dev/tpm0`, run the gate, then start
@@ -531,18 +540,23 @@ allocation and recording can require manual recovery; bounded calls do not guara
 automatic recovery from every device or broker failure.
 
 The remaining steps use the device directly. Run one gate workflow at a time through
-controller exit; it reserves `/dev/shmem/signet-key` for that handoff.
+controller exit; the gate hands the key to the controller over a pipe. It writes the key to a
+`/dev/shmem/signet-unseal.*` file first and deletes it as soon as it has opened it, before the controller starts.
 
 ## Inspect and replay the measurement
 
 The manifest in `image/etc/signet/measure.list` assigns selected boot files to PCR 8,
 Signet and TCG software to PCR 9, and configuration to PCR 10. For each file,
 `signet-measure` hashes the bytes, extends the hash into the selected PCR, and records
-the event after the extend succeeds. The order of extends matters:
+the event after the extend succeeds. The extended digest also binds the file's path, and
+the order of extends matters:
 
 ```text
-PCR_new = SHA256(PCR_old || SHA256(file))
+PCR_new = SHA256(PCR_old || SHA256("signet-file-v1" 0x00 path 0x00 SHA256(file)))
 ```
+
+The manifest lists every `tpm2_*` tool and TSS library the image installs, so a replaced
+tool changes PCR 9. The first line of the event log, `# signet-eventlog-v2`, declares this format.
 
 View this boot's event log, then copy it and the guest's PCR values to the host:
 
@@ -552,11 +566,13 @@ lab_guest 60 \
   "sh -c 'TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_pcrread -o /tmp/signet-pcrs.bin sha256:8,9,10'"
 lab_guest 60 'cat /dev/shmem/signet-eventlog' > "$LAB/eventlog"
 lab_guest 60 'cat /tmp/signet-pcrs.bin' > "$LAB/pcrs.bin"
-python3 host/signet-verify reference --eventlog "$LAB/eventlog" \
+python3 host/signet-verify reference --log-format 2 --eventlog "$LAB/eventlog" \
   --pcrs "$LAB/pcrs.bin" -o "$LAB/reference.pcrs"
 ```
 
-The reference command should report `verdict: PASS`. It replays the event log and writes
+The reference command should report `verdict: PASS`. `--log-format 2` pins the replay to the
+path-bound format `signet-measure` writes; the verifier rejects a log whose header declares another
+version. It replays the event log and writes
 the reference only if the replay agrees with the PCR values returned by the guest. The
 event log is in memory and belongs to the current boot; collect a new log with every
 new quote. Do not run `signet-measure` a second time on this boot: that would extend
@@ -572,24 +588,32 @@ supported user-space range is ordered, unique PCRs 8-15, with PCR 4 allowed only
 firmware mode. At least one PCR from 8-15 is required; PCR 4 alone is unsupported.
 Sparse references require the same `--pcrs-selection` on `reference`
 and `verify`, matching the event log and optional firmware input. Without an explicit
-selection or `--efi`, raw references mean contiguous PCRs starting at 8. Keep the
-image's `/system/etc/signet/pcrs`, provisioning, quoting and verifier selections equal;
-this walkthrough does not change the manifest or policy selection.
+selection or `--efi`, raw references mean contiguous PCRs starting at 8. Keep
+the image's `/system/etc/signet/pcrs` and the provisioning selection equal, and the quote,
+reference and verifier selections equal to each other without PCR 11; this walkthrough does not
+change the manifest or policy selection.
 
 ## Seal a key and start the controller
 
 Send the reference to the guest and provision the TPM:
 
 ```bash
-lab_guest 60 "sh -c 'cat > /tmp/signet-reference.pcrs'" < "$LAB/reference.pcrs"
+cat "$LAB/reference.pcrs" > "$LAB/seal-reference.pcrs"
+head -c 32 /dev/zero >> "$LAB/seal-reference.pcrs"
+lab_guest 60 "sh -c 'cat > /tmp/signet-reference.pcrs'" < "$LAB/seal-reference.pcrs"
 lab_guest 300 \
-  'signet-provision /tmp/signet-reference.pcrs /tmp/signet-prov sha256:8,9,10'
+  'signet-provision /tmp/signet-reference.pcrs /tmp/signet-prov sha256:8,9,10,11'
 lab_guest 60 'cat /tmp/signet-prov/ak.pem' > "$LAB/ak.pem"
 lab_guest 60 'signet-gate signet-controller' > "$LAB/initial-gate" 2>&1
 cat "$LAB/initial-gate"
 grep -q 'signet-gate: key unsealed; starting signet-controller' "$LAB/initial-gate"
 grep -q 'signet-controller: armed' "$LAB/initial-gate"
 ```
+
+PCR 11 is the boot window. The sealing reference is the 96 bytes for PCRs 8, 9 and 10 followed by
+32 zero bytes for PCR 11, which is its value until `signet-gate` releases the key;
+`signet-provision` refuses a reference without PCR 11 or with a non-zero value there. The quote
+below leaves PCR 11 out, so `reference.pcrs` stays 96 bytes.
 
 `image/bin/signet-provision` creates an attestation key and a secret sealed to a policy
 over the reference PCRs. `signet-gate` satisfies that policy with the live PCRs and
@@ -616,7 +640,7 @@ lab_guest 60 'signet-quote /tmp/signet-nonce.hex /tmp/signet-quote sha256:8,9,10
 lab_guest 60 'cat /tmp/signet-quote/quote.msg' > "$LAB/quote.msg"
 lab_guest 60 'cat /tmp/signet-quote/quote.sig' > "$LAB/quote.sig"
 lab_guest 60 'cat /tmp/signet-quote/eventlog' > "$LAB/quote-eventlog"
-python3 host/signet-verify verify --ak "$LAB/ak.pem" --nonce-file "$LAB/nonce.hex" \
+python3 host/signet-verify verify --log-format 2 --ak "$LAB/ak.pem" --nonce-file "$LAB/nonce.hex" \
   --quote "$LAB/quote.msg" --sig "$LAB/quote.sig" --eventlog "$LAB/quote-eventlog" \
   --expected "$LAB/reference.pcrs"
 ```
@@ -675,7 +699,7 @@ lab_guest 60 'signet-quote /tmp/signet-nonce.hex /tmp/signet-quote sha256:8,9,10
 lab_guest 60 'cat /tmp/signet-quote/quote.msg' > "$LAB/quote.msg"
 lab_guest 60 'cat /tmp/signet-quote/quote.sig' > "$LAB/quote.sig"
 lab_guest 60 'cat /tmp/signet-quote/eventlog' > "$LAB/quote-eventlog"
-if python3 host/signet-verify verify --ak "$LAB/ak.pem" --nonce-file "$LAB/nonce.hex" \
+if python3 host/signet-verify verify --log-format 2 --ak "$LAB/ak.pem" --nonce-file "$LAB/nonce.hex" \
   --quote "$LAB/quote.msg" --sig "$LAB/quote.sig" --eventlog "$LAB/quote-eventlog" \
   --expected "$LAB/reference.pcrs" > "$LAB/tampered-verdict" 2>&1; then
   echo 'Stop: the changed program unexpectedly verified.' >&2
@@ -726,7 +750,7 @@ lab_guest 60 'signet-quote /tmp/signet-nonce.hex /tmp/signet-quote sha256:8,9,10
 lab_guest 60 'cat /tmp/signet-quote/quote.msg' > "$LAB/quote.msg"
 lab_guest 60 'cat /tmp/signet-quote/quote.sig' > "$LAB/quote.sig"
 lab_guest 60 'cat /tmp/signet-quote/eventlog' > "$LAB/quote-eventlog"
-python3 host/signet-verify verify --ak "$LAB/ak.pem" --nonce-file "$LAB/nonce.hex" \
+python3 host/signet-verify verify --log-format 2 --ak "$LAB/ak.pem" --nonce-file "$LAB/nonce.hex" \
   --quote "$LAB/quote.msg" --sig "$LAB/quote.sig" --eventlog "$LAB/quote-eventlog" \
   --expected "$LAB/reference.pcrs"
 ```
@@ -857,7 +881,7 @@ the kernel-negative phase. A matching diagnostic elsewhere, a missing diagnostic
 another rejection cause fails this tutorial's check. No result is claimed until these
 checks and owned-process exit confirmation pass on the final integrated source.
 
-Firmware mode quotes and seals exactly SHA-256 PCRs 4,8,9,10. Its host-held
+Firmware mode quotes exactly SHA-256 PCRs 4,8,9,10 and seals to 4,8,9,10,11. Its host-held
 `$SIGNET_WORK/release.efi` is an independent, read-only copy retained before tampering.
 Keep it unchanged. For manual reference creation, read all four PCRs and supply both
 `--pcrs` and `--efi release.efi` to `host/signet-verify reference`; supply that same
@@ -889,8 +913,11 @@ this walkthrough.
 ## Optional: TPM for a Hypervisor guest
 
 Skip this section for the default BIOS path. The repository carries a TPM virtual device
-for QNX Hypervisor guests as well; build and run steps for that path are in the source
-checkout's [hypervisor notes](../../docs/VTPM.md). They need the SDP's Hypervisor and
+for QNX Hypervisor guests as well: the `vdev-tpm-tis` virtual device and the `vtpmd` daemon
+that holds the guest's TPM with libtpms. The separate codelab
+[Give a QNX Hypervisor 8.0 guest a virtual TPM](../../markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md)
+builds and runs it, and the source checkout's [hypervisor notes](../../docs/VTPM.md) describe it.
+They need the SDP's Hypervisor and
 virtual-device add-ons, an ARM QEMU with TCG virtualization support and a dedicated
 stopped VM allocation, and they are separate from this walkthrough.
 
@@ -913,8 +940,9 @@ physical TPM transport are unverified.
   it is measured on a later boot.
 - A privileged guest adversary is outside this lab's protection: provisioning writes
   the secret temporarily to a guest file, and the gate writes the unsealed key to
-  `/dev/shmem/signet-key` before starting the controller. Plaintext therefore leaves
-  the TPM. File removal afterward does not protect it from a privileged guest or host.
+  a temporary file in `/dev/shmem`, deletes it and passes it to the controller over a pipe.
+  Plaintext therefore leaves the TPM. Removing the file does not protect it from a privileged
+  guest or host.
 - A compromised running kernel can falsify user-space file measurements. Even firmware
   measurement of the IFS does not authenticate mutable system-partition files before
   measurement or establish continuous runtime integrity.

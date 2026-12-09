@@ -77,6 +77,8 @@ class StartupStructureTests(unittest.TestCase):
                         path.mkdir()
                     (sdp / "qnxsdp-env.sh").write_text(
                         'export QNX_TARGET="$SIGNET_TEST_TARGET"\n')
+                    (root / "target" / arch / "usr/bin").mkdir(parents=True)
+                    (root / "target" / arch / "usr/bin/tpm2_getrandom").touch()
                     generator = tools / "mkqnximage"
                     generator.write_text(IMAGE_GENERATOR)
                     generator.chmod(0o755)

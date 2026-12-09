@@ -434,6 +434,65 @@ int main(int argc, char **argv) {
                     self.assertEqual(gate, "0")
                     if pcr == 11:
                         self.assertIn("PCR 11 is reserved for signet-gate", result.stderr)
+            for label, text, accepted, count in (
+                ("blank, comment and whitespace lines", f"\n# note\n  \t\n8 {target}\n", True, "1"),
+                ("trailing field", f"8 {target} extra\n", False, "0"),
+                ("path without a PCR", f"{target}\n", False, "0"),
+                ("PCR without a path", "8\n", False, "0"),
+                ("non-numeric PCR", f"x {target}\n", False, "0"),
+                ("malformed line after a valid one", f"8 {target}\nbroken\n", False, "1"),
+                ("path longer than the field", "8 /" + "a" * 1100 + "\n", False, "0"),
+            ):
+                with self.subTest(manifest=label):
+                    (root / "list").write_text(text)
+                    result = subprocess.run([str(binary), str(root / "list")],
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    status, files, _ = result.stdout.split()
+                    self.assertEqual(status == "0", accepted, result.stderr)
+                    self.assertEqual(files, count)
+                    if not accepted:
+                        self.assertIn("signet-measure:", result.stderr)
+
+    def test_directory_measurement_fails_on_unreadable_entries(self):
+        source = (REPO / "src/measure/signet-measure.c").read_text()
+        directory_code = source[source.index("static int by_name("):source.index("/* Reads only the")]
+        program = r"""
+#include <dirent.h>
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+static unsigned files;
+static int measure_file(unsigned pcr, const char *path) { (void)pcr; (void)path; files++; return 0; }
+""" + directory_code + r"""
+int main(int argc, char **argv) {
+    (void)argc;
+    int rc = measure_dir(8, argv[1]);
+    printf("%d %u\n", rc, files);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source_file = root / "dir.c"
+            source_file.write_text(program)
+            binary = root / "dir"
+            subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                            str(source_file), "-o", str(binary)], check=True,
+                           capture_output=True, text=True)
+            measured = root / "measured"
+            measured.mkdir()
+            (measured / "a").write_text("x")
+            (measured / "sub").mkdir()
+            result = subprocess.run([str(binary), str(measured)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.stdout.split(), ["0", "1"], result.stderr)
+            (measured / "dangling").symlink_to(root / "missing")
+            result = subprocess.run([str(binary), str(measured)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.stdout.split()[0], "-1", result.stderr)
+            self.assertIn("dangling", result.stderr)
 
     def test_eventlog_record_write_failures_do_not_count_or_complete(self):
         for scenario in (9, 10, 11):

@@ -293,10 +293,16 @@ def verify_signature(ak_pem, sig_blob, msg, quote_path, sig_path):
         # Fall back to the openssl CLI, which every Linux and WSL host already has.
         import subprocess
         import tempfile
-        key = subprocess.run(["openssl", "pkey", "-pubin", "-in", str(ak_pem),
+        # "openssl rsa" accepts only RSA public keys, matching the RSA-only check of
+        # the cryptography path (TPM_ALG_RSASSA is an RSA scheme).
+        key = subprocess.run(["openssl", "rsa", "-pubin", "-in", str(ak_pem),
                               "-noout"], capture_output=True, text=True)
         if key.returncode != 0:
-            raise Malformed("malformed attestation public key")
+            pkey = subprocess.run(["openssl", "pkey", "-pubin", "-in", str(ak_pem),
+                                   "-noout"], capture_output=True, text=True)
+            if pkey.returncode != 0:
+                raise Malformed("malformed attestation public key")
+            raise Malformed("attestation public key is not an RSA key")
         with tempfile.TemporaryDirectory() as d:
             sp, mp = d + "/sig", d + "/msg"
             with open(sp, "wb") as f:
@@ -304,6 +310,7 @@ def verify_signature(ak_pem, sig_blob, msg, quote_path, sig_path):
             with open(mp, "wb") as f:
                 f.write(msg)
             r = subprocess.run(["openssl", "dgst", "-sha256", "-verify", ak_pem,
+                                "-sigopt", "rsa_padding_mode:pkcs1",
                                 "-signature", sp, mp],
                                capture_output=True, text=True)
         if r.returncode != 0:

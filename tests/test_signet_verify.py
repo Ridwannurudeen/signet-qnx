@@ -330,6 +330,63 @@ class QuoteTests(unittest.TestCase):
             with self.assertRaisesRegex(verify.Malformed, "malformed.*key"):
                 self.run_verify(args)
 
+    @unittest.skipUnless(shutil.which("openssl"), "openssl is not installed")
+    def test_openssl_fallback_rejects_a_non_rsa_key(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        args = self.args()
+        original_import = builtins.__import__
+
+        def without_cryptography(name, *positional, **keywords):
+            if name.startswith("cryptography"):
+                raise ImportError("exercise the openssl verification path")
+            return original_import(name, *positional, **keywords)
+
+        ec_pem = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        args.ak.write_bytes(ec_pem)
+        with mock.patch("builtins.__import__", side_effect=without_cryptography):
+            with self.assertRaisesRegex(verify.Malformed, "is not an RSA key"):
+                verify.verify_signature(args.ak, args.sig.read_bytes(), args.quote.read_bytes(),
+                                        args.quote, args.sig)
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl is not installed")
+    def test_openssl_fallback_rejects_rsa_pss(self):
+        args = self.args()
+        msg = args.quote.read_bytes()
+        original_import = builtins.__import__
+
+        def without_cryptography(name, *positional, **keywords):
+            if name.startswith("cryptography"):
+                raise ImportError("exercise the openssl verification path")
+            return original_import(name, *positional, **keywords)
+
+        def pss_blob(signature):
+            return struct.pack(">HHH", 0x14, 11, len(signature)) + signature
+
+        # An RSA-PSS signature over the quote, made with the same plain RSA key.
+        pss = self.key.sign(msg, padding.PSS(padding.MGF1(hashes.SHA256()),
+                                             padding.PSS.DIGEST_LENGTH), hashes.SHA256())
+        with mock.patch("builtins.__import__", side_effect=without_cryptography):
+            with self.assertRaisesRegex(verify.Malformed, "^signature does not verify: "):
+                verify.verify_signature(args.ak, pss_blob(pss), msg, args.quote, args.sig)
+        # An RSA-PSS typed key (id-RSASSA-PSS SPKI) with a PSS signature.
+        pss_key = self.root / "pss-key.pem"
+        pss_pub = self.root / "pss-pub.pem"
+        for command in (["genpkey", "-algorithm", "RSA-PSS", "-out", str(pss_key)],
+                        ["pkey", "-in", str(pss_key), "-pubout", "-out", str(pss_pub)]):
+            if subprocess.run(["openssl"] + command, capture_output=True).returncode != 0:
+                self.skipTest("openssl cannot create an RSA-PSS key")
+        message = self.root / "pss-msg"
+        message.write_bytes(msg)
+        signed = subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", str(pss_key), "-sigopt",
+             "rsa_padding_mode:pss", str(message)], capture_output=True)
+        if signed.returncode != 0:
+            self.skipTest("openssl cannot sign with an RSA-PSS key")
+        with mock.patch("builtins.__import__", side_effect=without_cryptography):
+            with self.assertRaises(verify.Malformed):
+                verify.verify_signature(pss_pub, pss_blob(signed.stdout), msg, args.quote, args.sig)
+
     def test_bad_signature_rejects_and_bad_pem_is_malformed(self):
         args = self.args()
         original = args.sig.read_bytes()

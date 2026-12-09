@@ -111,6 +111,10 @@ measurement and the gate, then the broker. `mkqnximage --clean` is used because 
 rebuilds only when its options change, not when the files it copies change. No QNX binary
 is ever copied into this repository.
 
+On x86_64 the script applies the Signet security policy by default (`SIGNET_SECPOL=secure`),
+which denies root `/dev/tpm0`. Section 5 opens that device as root, so build with
+`SIGNET_SECPOL=no bash image/build-image.sh` to follow it as written; see `measurement.md`.
+
 Useful environment variables:
 
 | Variable | Default | Meaning |
@@ -182,7 +186,8 @@ authentication; the raw loader remains the default.
 ## 5. Check the driver directly
 
 `tpmprobe` speaks raw TPM 2.0 over `/dev/tpm0`, without the TSS, so the driver can be shown
-on its own:
+on its own. Root can open `/dev/tpm0` only on an image built with `SIGNET_SECPOL=no`; with the
+default x86_64 policy the open fails with `EPERM`, so use the broker commands below instead:
 
 ```bash
 ssh -p 2226 root@127.0.0.1 tpmprobe
@@ -195,16 +200,17 @@ Through the TSS stack instead:
 
 ```bash
 ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=tabrm signet-tpm tpm2_getrandom 16 | xxd'
+# only on an image built with SIGNET_SECPOL=no:
 ssh -p 2226 root@127.0.0.1 'TPM2TOOLS_TCTI=device:/dev/tpm0 signet-tpm tpm2_getrandom 16 | xxd'
 ```
 
-Signet uses `device:/dev/tpm0` so boot measurement and key release have independent TPM
-access. This is also the default for the guest profile, provisioning and quoting; a new
-client can use `TPM2TOOLS_TCTI=device:/dev/tpm0` or pass `-T device:/dev/tpm0` to
-`signet-measure`. Provisioning and the gate track and flush their own objects and
-sessions; measurement and quoting allocate neither. See `measurement.md` for cleanup
-limits after an uncatchable kill.
-The explicit `tabrm` example retains the broker path for shared clients; see
+On an image built with `SIGNET_SECPOL=no`, Signet uses `device:/dev/tpm0` so boot measurement
+and key release have independent TPM access; this is the guest profile default, and a new client can
+use `TPM2TOOLS_TCTI=device:/dev/tpm0` or pass `-T device:/dev/tpm0` to `signet-measure`. With the
+default x86_64 policy, root's profile selects `tabrm:/dev/tpmrm0` instead. Provisioning and the
+gate track and flush their own objects and sessions; measurement and quoting allocate neither. See
+`measurement.md` for cleanup limits after an uncatchable kill.
+The `tabrm` examples use the broker path for shared clients; see
 `measurement.md` for the boot order and runtime measurement access model.
 Signet's configuration keeps the broker in the foreground; the boot script starts it
 as a background job after the gate.
@@ -309,5 +315,5 @@ image/             mkqnximage build script, boot snippet, manifest, guest tools
 host/              QEMU control, swtpm build, demo, verifier, evidence tools
 docs/              build notes, measurement design, evidence guide, codelab
 tests/             host test suite and a native stack-permissions check
-markdown/          the measured-boot codelab and its host test
+markdown/          the two codelabs (measured boot, hypervisor vTPM vdev)
 ```

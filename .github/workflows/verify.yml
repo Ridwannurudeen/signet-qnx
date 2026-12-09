@@ -42,7 +42,6 @@ jobs:
       - name: Python unit tests
         run: |
           python3 -m pytest -q tests/
-          python3 -m pytest -q markdown/signet-tpm-measured-boot/test_host_preparation.py
 
       - name: Native C host tests
         run: |

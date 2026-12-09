@@ -527,7 +527,7 @@ the pinned source.
   `pcrs.bin` (4/8/9/10 in TPM order); `reference --efi-authenticode` must exit 0
   for genuine/restored and fail with `replay disagrees ... on PCR 4` for
   firmware-tampered; `verify --efi-authenticode` against the release must be
-  0/0/1 with the tampered failure naming the firmware PCR 4 prediction; the
+  0/1/0 (genuine/firmware-tampered/firmware-restored) with the tampered failure naming the firmware PCR 4 prediction; the
   tampered `pcrs.bin` must keep PCRs 8/9/10 equal to the release. The bundle
   shows that the tampered boot's PCR 4 differs from the release prediction while
   PCRs 8/9/10 hold; it does not show which byte of the image changed.
@@ -597,7 +597,7 @@ which writes the `signet-report-v1` JSON for the verified bundle.
 {
   "schema": "signet-report-v1",
   "commit": "<source commit>",
-  "evidence_level": "<free text>",
+  "evidence_level": "L1 | L2 | L3",
   "profiles": [
     {
       "profile": "<profile name>",
@@ -623,6 +623,10 @@ which writes the `signet-report-v1` JSON for the verified bundle.
   ]
 }
 ```
+
+`evidence_level` is fixed by the profile: `L1` for the baseline, firmware and vTPM stage 2
+profiles, `L2` for the host-chain profile and `L3` for the two-guest profile. `verify`'s
+`--evidence-level` is optional and must equal that value; any other value is refused.
 
 Every field except `schema` is optional. `phases` fills the verdict table and, for phases
 whose `pcrs` include 4, the PCR 4 table. `state_checks` fills the state-check table.

@@ -65,19 +65,31 @@ static int hash_file(const char *path, uint8_t *md) {
         return -1;
     }
     EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    EVP_DigestInit_ex(ctx, EVP_sha256(), NULL);
+    if (ctx == NULL || EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) != 1) {
+        EVP_MD_CTX_free(ctx);
+        fclose(f);
+        fprintf(stderr, "signet-measure: %s: digest failed\n", path);
+        return -1;
+    }
     uint8_t buf[16384];
     size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-        EVP_DigestUpdate(ctx, buf, n);
+    int digest_err = 0;
+    while (!digest_err && (n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        digest_err = EVP_DigestUpdate(ctx, buf, n) != 1;
     }
     int err = ferror(f);
     fclose(f);
     unsigned len = 0;
-    EVP_DigestFinal_ex(ctx, md, &len);
+    if (!digest_err) {
+        digest_err = EVP_DigestFinal_ex(ctx, md, &len) != 1 || len != SHA256_LEN;
+    }
     EVP_MD_CTX_free(ctx);
     if (err) {
         fprintf(stderr, "signet-measure: %s: read error\n", path);
+        return -1;
+    }
+    if (digest_err) {
+        fprintf(stderr, "signet-measure: %s: digest failed\n", path);
         return -1;
     }
     return 0;
@@ -147,8 +159,13 @@ static int measure_dir(unsigned pcr, const char *dir) {
             fprintf(stderr, "signet-measure: %s/%s: path too long\n", dir, names[i]->d_name);
             err = -1;
         }
-        if (err == 0 && stat(path, &st) == 0 && S_ISREG(st.st_mode)) {
-            err = measure_file(pcr, path);
+        if (err == 0 && strcmp(names[i]->d_name, ".") != 0 && strcmp(names[i]->d_name, "..") != 0) {
+            if (stat(path, &st) != 0) {
+                fprintf(stderr, "signet-measure: %s: %s\n", path, strerror(errno));
+                err = -1;
+            } else if (S_ISREG(st.st_mode)) {
+                err = measure_file(pcr, path);
+            }
         }
         free(names[i]);
     }
@@ -202,8 +219,22 @@ static int measure_manifest(const char *manifest) {
     while (err == 0 && fgets(line, sizeof(line), f) != NULL) {
         unsigned pcr;
         char path[1024];
-        if (line[0] == '#' || line[0] == '!' || sscanf(line, "%u %1023s", &pcr, path) != 2) {
+        if (line[0] == '#' || line[0] == '!') {
             continue;
+        }
+        if (line[strspn(line, " \t\r\n")] == '\0') {
+            continue;
+        }
+        char extra;
+        if (strchr(line, '\n') == NULL && !feof(f)) {
+            fprintf(stderr, "signet-measure: %s: line too long\n", manifest);
+            err = -1;
+            break;
+        }
+        if (sscanf(line, "%u %1023s %c", &pcr, path, &extra) != 2) {
+            fprintf(stderr, "signet-measure: %s: malformed line: %s", manifest, line);
+            err = -1;
+            break;
         }
         if (pcr == PCR_BOOT_WINDOW) {
             fprintf(stderr, "signet-measure: PCR %u is reserved for signet-gate\n", pcr);

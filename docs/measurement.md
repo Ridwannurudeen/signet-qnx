@@ -270,7 +270,9 @@ Legacy BIOS and ARM raw boot retain the kernel exclusion and have no firmware-ro
 Detected:
 
 - on the configured UEFI paths, a changed kernel or IFS byte in the firmware-measured application,
-- a modified binary, library, driver, boot script or configuration file in the image,
+- a modified file that `measure.list` names: the boot image, the Signet binaries, the TSS
+  libraries, the broker, every `tpm2_*` tool the image installs, the boot script and the
+  configuration files. A file the manifest does not name is not measured,
 - a modified measurement manifest or broker configuration,
 - a quote that answers a different nonce, carries a bad signature, or whose event log does
   not replay to the signed digest,

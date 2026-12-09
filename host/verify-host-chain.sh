@@ -103,6 +103,15 @@ pins=(
 verify() {
     python3 -I "$REPO/host/verify_evidence.py" "$@" "${pins[@]}"
 }
+write_pins() { # $1 = output file: pin arguments (without --source) and the archive digest
+    local archive
+    archive=$(git -C "$SOURCE" -c tar.umask=0002 archive --format=tar "$COMMIT" | sha256sum | cut -d' ' -f1)
+    {
+        printf '%s ' "${pins[@]:2}"
+        echo
+        echo "# git -c tar.umask=0002 archive --format=tar $COMMIT | sha256sum: $archive"
+    } > "$1"
+}
 
 rm -rf "$HC/captures" "$HC/bundle"
 mkdir -p "$HC/captures"
@@ -120,4 +129,5 @@ cp "$WORK/expected.pcrs" "$HC/captures/bind-reference.pcrs"
 verify pack --captures "$HC/captures" --output "$HC/bundle" \
     --evidence-class recorded-local
 verify verify "$HC/bundle"
-echo "host-chain bundle verified: $HC/bundle"
+write_pins "$HC/pins.txt"
+echo "host-chain bundle verified: $HC/bundle (pins: $HC/pins.txt)"

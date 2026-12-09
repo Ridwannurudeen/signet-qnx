@@ -106,6 +106,12 @@ static TSS2_RC tcti_receive(TSS2_TCTI_CONTEXT *ctx, size_t *size, uint8_t *respo
         t->have_header = 1;
     }
     size_t total = be32(t->header + 2);
+    if (total < HEADER_SIZE) {
+        /* A device must not claim a response shorter than its own header. */
+        t->state = READY_TO_TRANSMIT;
+        t->have_header = 0;
+        return TSS2_TCTI_RC_IO_ERROR;
+    }
     if (response == NULL) {
         *size = total;
         return TSS2_RC_SUCCESS;

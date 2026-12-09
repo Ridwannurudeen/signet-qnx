@@ -46,6 +46,14 @@ if [ "$SECPOL" = secure ]; then
     echo '10 /proc/boot/secpol.bin' >> "$VM/local/signet-measure.list"
 fi
 
+# Every program the image installs under /system/bin must be measured into PCR 9.
+require_measured() {
+    grep -qxF "9 /system/bin/$1" "$REPO/image/etc/signet/measure.list" || {
+        echo "$1 is not in image/etc/signet/measure.list" >&2
+        exit 1
+    }
+}
+
 # The SDP's TCG package. mkqnximage's own --tcg option also wants an in-process TPM
 # simulator and a TPM driver framework that this SDP does not ship, so list the files here.
 {
@@ -63,13 +71,16 @@ fi
     echo "[perms=0755] bin/tabrm=sbin/tabrm"
     for f in "$QNX_TARGET"/"$ARCH"/usr/bin/tpm2_*; do
         case $f in *.sym) continue ;; esac
+        require_measured "${f##*/}"
         echo "[perms=0755] bin/${f##*/}=usr/bin/${f##*/}"
     done
     echo "# Signet"
     for f in devc-tpm tpmprobe signet-measure signet-controller; do
+        require_measured "$f"
         echo "[perms=0755] bin/$f=$REPO/build/$ARCH/$f"
     done
     for f in signet-gate signet-provision signet-quote; do
+        require_measured "$f"
         echo "[perms=0755] bin/$f=$REPO/image/bin/$f"
     done
     echo "lib/libtss2-tcti-device.so.0=$REPO/build/$ARCH/libtss2-tcti-device.so.0"

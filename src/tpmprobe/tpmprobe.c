@@ -84,6 +84,10 @@ static int get_random(void) {
         printf("TPM2_GetRandom: rc 0x%lx\n", rc);
         return 1;
     }
+    if (rsp_len < 12) {
+        printf("TPM2_GetRandom: malformed response\n");
+        return 1;
+    }
     uint16_t n = get16(rsp + 10);
     if (n != 16 || rsp_len != 12u + n) {
         printf("TPM2_GetRandom: malformed response\n");
@@ -112,7 +116,15 @@ static int pcr_read(int first) {
     }
     /* updateCounter(4), selection count(4) + hash(2) + size(1) + bitmap(size), digest count(4) */
     size_t off = 10 + 4 + 4 + 2;
+    if (off + 1 > rsp_len) {
+        printf("TPM2_PCR_Read: malformed response\n");
+        return 1;
+    }
     uint8_t sel_size = rsp[off];
+    if (off + 1 + sel_size + 4 > rsp_len) {
+        printf("TPM2_PCR_Read: malformed response\n");
+        return 1;
+    }
     off += 1 + sel_size;
     uint32_t count = get32(rsp + off);
     off += 4;
@@ -121,6 +133,10 @@ static int pcr_read(int first) {
         return 1;
     }
     for (uint32_t i = 0; i < count; i++) {
+        if (off + 2 > rsp_len) {
+            printf("TPM2_PCR_Read: malformed digest\n");
+            return 1;
+        }
         uint16_t n = get16(rsp + off);
         if (n != 32 || off + 2 + n > rsp_len) {
             printf("TPM2_PCR_Read: malformed digest\n");

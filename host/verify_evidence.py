@@ -25,6 +25,14 @@ HOST_CHAIN_PROFILE = "signet-vtpm-host-chain-v1"
 TWO_GUEST_PROFILE = "signet-vtpm-two-guest-v1"
 PROFILES = (PROFILE, FIRMWARE_PROFILE, VTPM_PROFILE, HOST_CHAIN_PROFILE, TWO_GUEST_PROFILE)
 
+EVIDENCE_LEVEL = {
+    PROFILE: "L1",
+    FIRMWARE_PROFILE: "L1",
+    VTPM_PROFILE: "L1",
+    HOST_CHAIN_PROFILE: "L2",
+    TWO_GUEST_PROFILE: "L3",
+}
+
 PHASES = ("genuine", "tampered", "restored")
 FIRMWARE_PHASES = ("genuine", "firmware-tampered", "firmware-restored")
 VTPM_PHASES = ("genuine", "tampered", "restored")
@@ -1837,8 +1845,9 @@ def main():
     verify.add_argument(
         "--evidence-level",
         choices=("L1", "L2", "L3"),
-        default="L1",
-        help="which evidence stage this bundle represents (single guest, host chain, two guests)",
+        default=None,
+        help="evidence stage of the profile (L1 single guest, L2 host chain, L3 two guests); "
+        "defaults to the profile's own stage and must equal it if given",
     )
     for command in (capture, pack, verify):
         command.add_argument(
@@ -1906,6 +1915,13 @@ def main():
     if PROFILE_GATE[profile] != (args.key_fingerprint is not None):
         parser.error(
             "--key-fingerprint is required for, and only valid for, the gate profiles"
+        )
+    if getattr(args, "evidence_level", None) is None:
+        args.evidence_level = EVIDENCE_LEVEL[profile]
+    elif args.evidence_level != EVIDENCE_LEVEL[profile]:
+        parser.error(
+            f"--evidence-level {args.evidence_level} does not match profile {profile}, "
+            f"which is {EVIDENCE_LEVEL[profile]}"
         )
     host_chain = profile == HOST_CHAIN_PROFILE
     bind_pins = (

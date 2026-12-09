@@ -165,7 +165,9 @@ same firmware-root workflow through the ARM EFI wrapper.
 ## Build and run
 
 Requirements, image build, the demo and troubleshooting: `docs/BUILD.md`.
-The step-by-step tutorial: `docs/codelab.md`.
+The step-by-step tutorial: `docs/codelab.md`. Two codelabs in the QNX Codelabs format:
+[TPM measured boot on QNX](markdown/signet-tpm-measured-boot/signet-tpm-measured-boot.md) and
+[a virtual TPM device for QNX Hypervisor guests](markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md).
 
 ## Verify an evidence bundle without QNX
 
@@ -215,7 +217,18 @@ public repository; the explicit `tar.umask=0002` makes the digest independent of
 |---|---|---|
 | Signet's TPM resource manager and device TCTI measure selected files into PCRs 8/9/10; a host verifier replays the log, checks the signed quote over a fresh nonce, and rejects a changed PCR 9 so the gate refuses to unseal the key. | `bash host/demo.sh all` | `python3 host/verify_evidence.py verify <baseline-bundle> --profile signet-baseline-pcr8-10-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF" --key-fingerprint "$KEY"` |
 | On the configured UEFI path, firmware measures the release EFI application (kernel and complete IFS) into PCR 4 before QNX starts; the host predicts PCR 4. A flipped kernel byte moves PCR 4 while PCRs 8-10 stay unchanged, the verifier rejects and the gate stays shut; restoring the byte recovers. | `bash host/demo.sh firmware-root` | `python3 host/verify_evidence.py verify <firmware-bundle> --profile signet-firmware-root-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF" --key-fingerprint "$KEY" --efi-authenticode-sha256 "$EFI"` |
-| A QNX Hypervisor guest runs Signet's driver through our `qvm` TPM device, backed by `vtpmd` running in the QNX host, with state sealed to the host TPM. | `SIGNET_STAGE2=1 bash host/demo-vtpm.sh` | `python3 host/verify_evidence.py verify <vtpm-bundle> --profile signet-vtpm-stage2-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF"` (an internal-consistency check, not an independent check of the run) |
+| A QNX Hypervisor guest runs Signet's driver through our `qvm` TPM device, backed by `vtpmd` running in the QNX host, with state sealed to the host TPM. | `SIGNET_STAGE2=1 bash host/demo-vtpm.sh` (with the variables below) | `python3 host/verify_evidence.py verify <vtpm-bundle> --profile signet-vtpm-stage2-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF"` (an internal-consistency check, not an independent check of the run) |
+| The outer QNX host measures its own boot into its TPM, and that host quote is bound to the guest quote of the same run; the guest state refuses to open on a tampered host. | `SIGNET_STAGE2=1 SIGNET_HOST_CHAIN=1 bash host/demo-vtpm.sh` (with the variables below) | `bash host/verify-host-chain.sh "$PWD" <commit> <work-dir>` writes `<work-dir>/host-chain/pins.txt`; then `python3 host/verify_evidence.py verify <host-chain-bundle> --source "$PWD" $(head -n 1 <work-dir>/host-chain/pins.txt)` |
+| Two concurrent Hypervisor guests each attest under their own attestation key, nonce and reference. | `SIGNET_STAGE2=1 SIGNET_TWO_GUEST=1 bash host/demo-vtpm.sh` (with the variables below) | `bash host/verify-two-guest.sh "$PWD" <commit> <work-dir>` writes `<work-dir>/l3/pins.txt`; then `python3 host/verify_evidence.py verify <two-guest-bundle> --source "$PWD" $(head -n 1 <work-dir>/l3/pins.txt)` |
+
+`host/demo-vtpm.sh` exits 2 unless it is given an allocated VM directory, its SSH port and an evidence
+directory, all set before the command:
+
+```bash
+export SIGNET_VM=/absolute/path/to/an/unused/vm-directory SIGNET_PORT=2230 SIGNET_WORK=/absolute/path/to/evidence
+```
+
+The ARM Hypervisor images the demo boots are built first; [docs/VTPM.md](docs/VTPM.md) lists the build steps and the `SIGNET_STAGE2` options.
 
 The offline firmware check needs no QNX: `$EFI` is the Authenticode SHA-256 that firmware
 measures, published instead of the QNX-containing image. The digest is recomputable by anyone who

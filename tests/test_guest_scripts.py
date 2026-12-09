@@ -1129,6 +1129,42 @@ exec /bin/mv "$@"
         config = json.loads((REPO / "image/etc/tabrm.cfg").read_text())
         self.assertIs(config["background"], False)
 
+    def test_manifest_measures_every_installed_tpm2_tool(self):
+        sdp = self.root / "sdp"
+        sdp.mkdir()
+        (sdp / "qnxsdp-env.sh").write_text('export QNX_TARGET="$SIGNET_TEST_TARGET"\n')
+        target = self.root / "target"
+        tools = target / "x86_64/usr/bin"
+        tools.mkdir(parents=True)
+        (tools / "tpm2_getrandom").touch()
+        (tools / "tpm2_unmeasured").touch()
+        self.env.update(
+            QNX_SDP=str(sdp),
+            SIGNET_TEST_TARGET=str(target),
+            SIGNET_VM=str(self.root / "vm-tools"),
+            SIGNET_ARCH="x86_64",
+        )
+        result = self.run_script("image/build-image.sh")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("tpm2_unmeasured is not in image/etc/signet/measure.list", result.stderr)
+        self.assertEqual([call for call in self.calls() if call[0] == "mkqnximage"], [])
+
+    def test_manifest_measures_the_tss_libraries_the_image_installs(self):
+        manifest = (REPO / "image/etc/signet/measure.list").read_text().splitlines()
+        script = (REPO / "image/build-image.sh").read_text()
+        for name in (
+            "libtss2-mu.so.1",
+            "libtss2-sys.so.1",
+            "libtss2-rc.so.1",
+            "libtss2-esys.so.1",
+            "libtss2-tctildr.so.1",
+            "libtss2_helper.so.1",
+            "libtcti_tabrm.so.1",
+            "libtss2-tcti-tabrm.so.0",
+        ):
+            self.assertIn("lib/" + name, script)
+            self.assertIn("9 /system/lib/" + name, manifest)
+
     def test_image_architecture_selects_matching_files_policy_and_platform_address(
         self,
     ):
@@ -1147,7 +1183,7 @@ exec /bin/mv "$@"
                 vm = self.root / f"{arch}-{mode}"
                 tools = target / arch / "usr/bin"
                 tools.mkdir(parents=True, exist_ok=True)
-                (tools / "tpm2_fixture").touch()
+                (tools / "tpm2_getrandom").touch()
                 self.env.update(
                     SIGNET_VM=str(vm),
                     SIGNET_ARCH=arch,
@@ -1210,7 +1246,7 @@ exec /bin/mv "$@"
         (sdp / "qnxsdp-env.sh").write_text('export QNX_TARGET="$SIGNET_TEST_TARGET"\n')
         target = self.root / "target"
         (target / "x86_64/usr/bin").mkdir(parents=True)
-        (target / "x86_64/usr/bin/tpm2_fixture").touch()
+        (target / "x86_64/usr/bin/tpm2_getrandom").touch()
         self.env.update(QNX_SDP=str(sdp), SIGNET_TEST_TARGET=str(target), SIGNET_ARCH="x86_64", SIGNET_BOOT_MODE="bios")
         for policy in ("secure", "open"):
             with self.subTest(policy=policy):
@@ -1242,7 +1278,7 @@ exec /bin/mv "$@"
         (sdp / "qnxsdp-env.sh").write_text('export QNX_TARGET="$SIGNET_TEST_TARGET"\n')
         target = self.root / "target"
         (target / "x86_64/usr/bin").mkdir(parents=True)
-        (target / "x86_64/usr/bin/tpm2_fixture").touch()
+        (target / "x86_64/usr/bin/tpm2_getrandom").touch()
         self.env.update(QNX_SDP=str(sdp), SIGNET_TEST_TARGET=str(target), SIGNET_ARCH="x86_64",
                         SIGNET_BOOT_MODE="bios", SIGNET_VM=str(self.root / "irq-vm"))
         for policy, irq, accepted in (("secure", "5", True), ("open", "5", True),
@@ -1285,7 +1321,7 @@ exec /bin/mv "$@"
         )
         tools = target / "x86_64" / "usr/bin"
         tools.mkdir(parents=True, exist_ok=True)
-        (tools / "tpm2_fixture").touch()
+        (tools / "tpm2_getrandom").touch()
         result = self.run_script("image/build-image.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         options = [call for call in self.calls() if call[0] == "mkqnximage"][-1]

@@ -22,6 +22,8 @@ class ReproImageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "qnxsdp-env.sh").write_text('export QNX_TARGET="$QNX_SDP/target"\n')
+            (root / "target/x86_64/usr/bin").mkdir(parents=True)
+            (root / "target/x86_64/usr/bin/tpm2_getrandom").touch()
             for name, script in {
                 "df": "printf 'Filesystem blocks used avail capacity mounted\\nfs 50 49 1 98%% /\\n'",
                 "mkqnximage": 'touch "$SIGNET_VM/generator-ran"',

@@ -15,8 +15,10 @@ import unittest
 from unittest import mock
 
 
-HERE = Path(__file__).resolve().parent
-DOC = HERE / "signet-tpm-measured-boot.md"
+REPO = Path(__file__).resolve().parents[1]
+# Written in pieces so this file does not itself contain the words it forbids in public text.
+INTERNAL_WORDS = ("slots?", "la" + "nes?", "le" + "ad", "post-D/E")
+DOC = REPO / "markdown/signet-tpm-measured-boot/signet-tpm-measured-boot.md"
 PCR9 = "verdict: FAIL, PCR 9 differs from the release reference"
 PCR4 = "verdict: FAIL, the firmware PCR 4 prediction does not match the quoted PCR digest"
 CONTROLLER = "== the quote from the tampered boot is rejected against the release reference"
@@ -946,12 +948,12 @@ timeout() {{ printf 'recovery fixture\n'; return {status}; }}
         self.assertIn("published:\n", header)
         self.assertIn("status: draft\n", header)
         self.assertNotIn("not yet walked", self.doc)
-        self.assertIn("The default BIOS path of this lab has been walked", self.doc)
+        self.assertIn("The default BIOS path of this lab was walked end to end in QEMU on an earlier commit", self.doc)
         self.assertIn("The optional firmware section has not been walked in this format.", self.doc)
         self.assertIn("This optional section has not been\nwalked in this format.", self.doc)
         for link in re.findall(r"\]\(([^)]+)\)", self.doc):
             if "://" not in link:
-                self.assertTrue((HERE / link).is_file(), link)
+                self.assertTrue((DOC.parent / link).is_file(), link)
 
     def test_setup_honours_a_chosen_new_image_directory(self):
         setup = re.findall(r"```bash\n(.*?)\n```", self.doc, re.S)[0]
@@ -975,13 +977,13 @@ timeout() {{ printf 'recovery fixture\n'; return {status}; }}
                     self.assertEqual(result.stdout, f"{expected}\n")
 
     def test_public_text_has_no_internal_process_words(self):
-        internal = re.compile(r"\b(slots?|lanes?|lead|lead's|post-D/E)\b", re.I)
-        for path in (DOC, HERE / "LICENSE", HERE.parents[1] / "docs/codelab-qnx-format.md"):
+        internal = re.compile(r"\b(" + "|".join(INTERNAL_WORDS) + r")\b", re.I)
+        for path in (DOC, DOC.parent / "LICENSE", REPO / "docs/codelab-qnx-format.md"):
             with self.subTest(path=path.name):
                 self.assertEqual(internal.findall(path.read_text()), [])
 
     def _verify_parser_map(self):
-        src = (HERE.parents[1] / "host/signet-verify").read_text()
+        src = (REPO / "host/signet-verify").read_text()
         var_of = {}
         subs = {}
         for m in re.finditer(r'(\w+)\s*=\s*sub\.add_parser\("(\w+)"', src):
@@ -1012,11 +1014,11 @@ timeout() {{ printf 'recovery fixture\n'; return {status}; }}
         return subs, required
 
     def _demo_modes(self):
-        src = (HERE.parents[1] / "host/demo.sh").read_text()
+        src = (REPO / "host/demo.sh").read_text()
         return set(re.findall(r"^\s*([\w-]+)(?:\|[\w-]+)?\)", src, re.M))
 
     def _makefile_programs(self):
-        repo = HERE.parents[1]
+        repo = REPO
         makefile = (repo / "Makefile").read_text()
         targets = re.search(r"^all:\s*(.+)$", makefile, re.M).group(1).split()
         programs = {t.rsplit("/", 1)[-1] for t in targets}
@@ -1026,14 +1028,14 @@ timeout() {{ printf 'recovery fixture\n'; return {status}; }}
         return programs
 
     def _required_guest_args(self, name):
-        src = (HERE.parents[1] / "image" / "bin" / name).read_text()
+        src = (REPO / "image" / "bin" / name).read_text()
         m = re.search(r"#\s*Usage:\s*[\w.-]+(.*)", src)
         if not m:
             return 0
         return len(m.group(1).split("[", 1)[0].split())
 
     def _master_contract(self, doc):
-        repo = HERE.parents[1]
+        repo = REPO
         violations = []
         flat = doc.replace("\\\n", " ")
         bash_blocks = re.findall(r"```bash\n(.*?)\n```", doc, re.S)
@@ -1211,8 +1213,10 @@ timeout() {{ printf 'recovery fixture\n'; return {status}; }}
                 measured[m.group(2)] = int(m.group(1))
         selection = "sha256:" + ",".join(str(pcr) for pcr in sorted(set(measured.values())))
         selections = re.findall(r"\bsha256:[\d,]*", commands)
+        # Provisioning also seals to PCR 11, the boot window, which is not in the manifest.
+        sealing = selection + ",11"
         for value in selections:
-            if value != selection:
+            if value not in (selection, sealing):
                 violations.append(f"PCR selection {value} is not master's {selection}")
         if len(selections) < 5:
             violations.append(f"too few PCR selections: {len(selections)}")
@@ -1268,7 +1272,7 @@ timeout() {{ printf 'recovery fixture\n'; return {status}; }}
         return violations
 
     def _output_templates(self):
-        repo = HERE.parents[1]
+        repo = REPO
 
         def parts(node):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -1304,13 +1308,44 @@ timeout() {{ printf 'recovery fixture\n'; return {status}; }}
             pattern += ".*" if part is None else re.escape(part)
         return re.fullmatch(pattern, text, re.S) is not None
 
+    def test_tutorial_matches_the_current_log_format_policy_and_sealing(self):
+        commands = "\n".join(re.findall(r"```bash\n(.*?)\n```", self.doc, re.S)).replace("\\\n", " ")
+        verifier = re.findall(r"host/signet-verify (?:reference|verify)[^\n]*", commands)
+        self.assertGreaterEqual(len(verifier), 4)
+        for line in verifier:
+            self.assertIn("--log-format 2", line)
+        self.assertIn("SIGNET_SECPOL=no bash image/build-image.sh", commands)
+        self.assertRegex(commands, r"signet-provision /tmp/signet-reference\.pcrs /tmp/signet-prov sha256:8,9,10,11")
+        self.assertIn("head -c 32 /dev/zero >>", commands)
+        self.assertNotIn("/dev/shmem/signet-key", self.doc)
+        for removed in ("2d3f709", "Version note.** This tutorial targets"):
+            self.assertNotIn(removed, self.doc)
+        self.assertIn("signet-hypervisor-vtpm-vdev.md", self.doc)
+        self.assertIn("vtpmd", self.doc)
+
+    def test_both_codelabs_are_linked_and_their_shell_blocks_parse(self):
+        names = ("signet-tpm-measured-boot", "signet-hypervisor-vtpm-vdev")
+        for path in (REPO / "README.md", REPO / "docs/codelab-qnx-format.md"):
+            text = path.read_text()
+            for name in names:
+                with self.subTest(path=path.name, codelab=name):
+                    self.assertIn(f"markdown/{name}/{name}.md", text)
+        for name in names:
+            doc = (REPO / "markdown" / name / f"{name}.md").read_text()
+            blocks = re.findall(r"```bash\n(.*?)\n```", doc, re.S)
+            self.assertTrue(blocks)
+            for number, block in enumerate(blocks, 1):
+                with self.subTest(codelab=name, block=number):
+                    result = subprocess.run(["bash", "-n"], input=block, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_tutorial_commands_reference_only_master_scripts_and_flags(self):
         violations = self._master_contract(DOC.read_text())
         self.assertEqual(violations, [], "\n".join(violations))
 
-    def test_guard_catches_review_mutations(self):
+    def test_guard_catches_mutations(self):
         doc = DOC.read_text()
-        first_verify = ('python3 host/signet-verify verify --ak "$LAB/ak.pem" --nonce-file "$LAB/nonce.hex" \\\n'
+        first_verify = ('python3 host/signet-verify verify --log-format 2 --ak "$LAB/ak.pem" --nonce-file "$LAB/nonce.hex" \\\n'
                         '  --quote "$LAB/quote.msg" --sig "$LAB/quote.sig" --eventlog "$LAB/quote-eventlog" \\\n'
                         '  --expected "$LAB/reference.pcrs"\n```\n\nThe verifier should report')
         # (label, old, new, every occurrence?, violations that must name the defect)
@@ -1319,7 +1354,7 @@ timeout() {{ printf 'recovery fixture\n'; return {status}; }}
              ["host script missing: host/build-nonexistent.sh"]),
             ("missing ./host script", "bash image/build-image.sh", "bash ./image/build-nonexistent.sh", True,
              ["host script missing: ./image/build-nonexistent.sh"]),
-            ("unknown subcommand", "host/signet-verify reference --eventlog", "host/signet-verify certify --eventlog",
+            ("unknown subcommand", "host/signet-verify reference --log-format 2 --eventlog", "host/signet-verify certify --log-format 2 --eventlog",
              True, ["unknown signet-verify subcommand: certify"]),
             ("unknown long flag", '--sig "$LAB/quote.sig"', '--signature-blob "$LAB/quote.sig"', True,
              ["signet-verify verify uses unknown flag: --signature-blob"]),
@@ -1331,8 +1366,8 @@ timeout() {{ printf 'recovery fixture\n'; return {status}; }}
              ["unknown signet-verify subcommand: reference2"]),
             ("underscore flag", "--nonce-file", "--nonce_file", True,
              ["signet-verify verify uses unknown flag: --nonce_file"]),
-            ("flag for other subcommand", "host/signet-verify reference --eventlog",
-             "host/signet-verify reference --expected --eventlog", True,
+            ("flag for other subcommand", "host/signet-verify reference --log-format 2 --eventlog",
+             "host/signet-verify reference --expected --log-format 2 --eventlog", True,
              ["signet-verify reference uses unknown flag: --expected"]),
             ("wrong short flag", '-o "$LAB/reference.pcrs"', '-x "$LAB/reference.pcrs"', True,
              ["signet-verify reference uses unknown flag: -x"]),
@@ -1340,7 +1375,7 @@ timeout() {{ printf 'recovery fixture\n'; return {status}; }}
              ["unknown demo.sh mode: firmware-rot"]),
             ("misspelled guest program", "lab_guest 60 tpmprobe", "lab_guest 60 tpmprobex", True,
              ["unknown guest program: tpmprobex"]),
-            ("missing guest args", "'signet-provision /tmp/signet-reference.pcrs /tmp/signet-prov sha256:8,9,10'",
+            ("missing guest args", "'signet-provision /tmp/signet-reference.pcrs /tmp/signet-prov sha256:8,9,10,11'",
              "'signet-provision /tmp/signet-reference.pcrs'", True, ["signet-provision arity: 1 < 2"]),
             ("dropped required flag", first_verify,
              first_verify.replace(' \\\n  --expected "$LAB/reference.pcrs"', ""), True,

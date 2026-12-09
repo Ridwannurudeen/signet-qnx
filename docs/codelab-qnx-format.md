@@ -1,10 +1,14 @@
-# Signet codelab (QNX Codelabs format)
+# Signet codelabs (QNX Codelabs format)
 
-The QNX Global Hackathon codelab entry is at
-[TPM measured boot on QNX](../markdown/signet-tpm-measured-boot/signet-tpm-measured-boot.md).
+Two codelab entries in the QNX Codelabs format:
 
-It is reconciled with the integrated Signet master, and its default BIOS path has been
-walked in QEMU as written; the optional firmware section has not. It has no
-publication date yet. The
-step-by-step lab in [`codelab.md`](codelab.md) remains available as the standalone
+- [TPM measured boot on QNX](../markdown/signet-tpm-measured-boot/signet-tpm-measured-boot.md)
+- [Give a QNX Hypervisor 8.0 guest a virtual TPM](../markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md)
+
+The measured-boot codelab follows the Signet source tree it ships in. Its default BIOS path
+was walked in QEMU on an earlier commit; the commands changed since are checked against this
+tree's scripts by `tests/test_codelab_host_preparation.py` but have not been walked again in
+full, and its optional firmware section has not been walked. The vdev codelab names the code
+commit it was walked on at the top of its setup section. Neither has a publication date yet.
+The step-by-step lab in [`codelab.md`](codelab.md) remains available as the standalone
 walkthrough.

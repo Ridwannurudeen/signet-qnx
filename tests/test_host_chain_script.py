@@ -125,6 +125,24 @@ class HostChainScriptTests(unittest.TestCase):
         for name in ("bind-quote.msg", "bind-quote.sig", "bind-ak.pem", "bind-reference.pcrs"):
             self.assertTrue((bundle / name).is_file(), name)
 
+    def test_the_pins_file_reruns_the_published_check(self):
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = (self.work / "host-chain/pins.txt").read_text().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertNotIn("--source", lines[0])
+        self.assertTrue(lines[1].startswith("# git -c tar.umask=0002 archive --format=tar "))
+        env = dict(self.env)
+        env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
+        rerun = subprocess.run(
+            ["bash", "-c",
+             'python3 -I "$0" verify "$1" --source "$2" $(head -n 1 "$3")',
+             str(ROOT / "host/verify_evidence.py"), str(self.work / "host-chain/bundle"),
+             profiles.source_of(self.shared), str(self.work / "host-chain/pins.txt")],
+            capture_output=True, text=True, timeout=300, env=env,
+        )
+        self.assertEqual(rerun.returncode, 0, rerun.stdout + rerun.stderr)
+
     def test_the_reference_is_the_pinned_prediction_not_the_runs_replay(self):
         # A host compromised before measurement produces a self-consistent log; the
         # prediction made from the built files does not match it.

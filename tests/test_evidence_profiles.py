@@ -1618,6 +1618,18 @@ class HostChainProfileTests(FormatPinTests, Base):
         self.rehash()
         self.assert_rejected("guest bind reference differs from the pinned guest reference")
 
+    def test_host_chain_report_defaults_to_l2_and_rejects_another_level(self):
+        report = self.path / "report.json"
+        result = self.cli("verify", self.subject, "--json", report)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(report.read_text())["evidence_level"], "L2")
+        for level in ("L1", "L3"):
+            other = self.path / f"other-{level}.json"
+            result = self.cli("verify", self.subject, "--json", other, "--evidence-level", level)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("does not match profile", result.stderr)
+            self.assertFalse(other.exists())
+
     def test_host_chain_report_json(self):
         report = self.path / "report.json"
         result = self.cli("verify", self.subject, "--json", report, "--evidence-level",
@@ -1748,6 +1760,30 @@ class TwoGuestProfileTests(FormatPinTests, Base):
     def tearDown(self):
         self.case.cleanup()
 
+    def test_two_guest_script_writes_pins_that_rerun_the_check(self):
+        work = self.path / "work"
+        for guest in ("guest-a", "guest-b"):
+            shutil.copytree(self.shared / (guest + "-input"), work / "l3" / guest)
+        env = dict(self.env)
+        env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
+        script = ROOT / "host/verify-two-guest.sh"
+        result = subprocess.run(
+            ["bash", str(script), source_of(self.shared), self.commit, str(work)],
+            capture_output=True, text=True, timeout=300, env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        pins = work / "l3/pins.txt"
+        lines = pins.read_text().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertNotIn("--source", lines[0])
+        rerun = subprocess.run(
+            ["bash", "-c", 'python3 -I "$0" verify "$1" --source "$2" $(head -n 1 "$3")',
+             str(ROOT / "host/verify_evidence.py"), str(work / "l3/bundle"),
+             source_of(self.shared), str(pins)],
+            capture_output=True, text=True, timeout=300, env=env,
+        )
+        self.assertEqual(rerun.returncode, 0, rerun.stdout + rerun.stderr)
+
     def test_two_guest_round_trip(self):
         result = self.cli("verify", self.subject)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1854,6 +1890,18 @@ class TwoGuestProfileTests(FormatPinTests, Base):
             )
         self.rehash()
         self.assert_rejected("verify expected exit 0, got 1")
+
+    def test_two_guest_report_defaults_to_l3_and_rejects_another_level(self):
+        report = self.path / "report.json"
+        result = self.cli("verify", self.subject, "--json", report)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(report.read_text())["evidence_level"], "L3")
+        for level in ("L1", "L2"):
+            other = self.path / f"other-{level}.json"
+            result = self.cli("verify", self.subject, "--json", other, "--evidence-level", level)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("does not match profile", result.stderr)
+            self.assertFalse(other.exists())
 
     def test_two_guest_report_json(self):
         report = self.path / "report.json"

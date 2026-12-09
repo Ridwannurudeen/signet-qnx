@@ -57,7 +57,7 @@ QEMU needs three things (`host/run-vm.sh`): a `swtpm` process listening on a uni
 
 ```bash
 make
-bash image/build-image.sh
+SIGNET_SECPOL=no bash image/build-image.sh
 bash host/run-vm.sh
 ```
 
@@ -69,8 +69,8 @@ measures.
 On x86_64, `build-image.sh` enforces the Signet security policy by default. Root is then
 denied `/dev/tpm0`, and shared clients use `tabrm:/dev/tpmrm0`. The commands below that
 read the TPM as root through `device:/dev/tpm0` were written for an image without a
-policy; build that image with `SIGNET_SECPOL=no bash image/build-image.sh` to follow them
-as written.
+policy, so the build above sets `SIGNET_SECPOL=no`. Leave it out to get the default
+policy image.
 
 Check what the boot did:
 
