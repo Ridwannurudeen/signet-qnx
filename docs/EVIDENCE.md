@@ -52,23 +52,17 @@ Every command requires pins supplied independently of the bundle:
 - Baseline and firmware profiles: `--key-fingerprint`, the 16 hex digits that
   provisioning printed for the sealed key (`key.fingerprint`). Every armed
   controller line in the bundle must name it.
-- Firmware profile only: `--efi-authenticode-sha256`, the Authenticode SHA-256 of
-  the release EFI application. That is the digest firmware extends into PCR 4,
-  after its fixed calling-action and separator events. It is optional: when it is
-  omitted the verifier runs in private-EFI mode, pinning PCR 4 directly to the
-  release reference's PCR 4 value instead of publishing the Authenticode digest,
-  and still performs the full signature, nonce and replay checks.
+This is the complete pin list for published baseline and firmware bundles. In
+private-EFI mode, offline firmware verification takes PCR 4 from the independently
+pinned release reference. It still checks signatures, recorded nonces and replay.
+It does not derive PCR 4 from the image. The live demo does that separately.
 
-The release EFI image contains QNX material, so it is never published, never
-enters a bundle and is not needed to verify one. Only its Authenticode digest is
-pinned. `host/capture-evidence.sh` computes it from the image the capture booted:
-
-```bash
-python3 host/signet-verify efi-digest release.efi
-```
-
-The digest is recomputable by anyone who has the same QNX SDP release and the
-published build key; it has not yet been independently reproduced for this commit.
+Neither the QNX-containing release EFI image nor its Authenticode SHA-256 enters
+the publication. The capture saves the digest in the owner's mode-0600
+`$SIGNET_VM/private-firmware-root/efi-authenticode.sha256`. Keep that file and the
+image private. Rebuilding the digest for an owner-only comparison requires the
+same QNX SDP release and the published build public key; third-party reproduction
+has not been established for this commit.
 The SSH public key is embedded in the EFI image, so a rebuild must use the same
 key — the capture publishes it next to the pins as `build-ssh-ident.pub`. The build
 must also match the capture's other conditions: an x86_64 UEFI image, built from a
@@ -91,15 +85,17 @@ mkdir -p "$SIGNET_VM/local"
 cp <path to the published build-ssh-ident.pub> "$SIGNET_VM/local/build-ssh-ident.pub"
 SIGNET_SSH_IDENT=local/build-ssh-ident.pub SIGNET_VM="$SIGNET_VM" \
     SIGNET_ARCH=x86_64 SIGNET_BOOT_MODE=uefi bash image/build-image.sh
-python3 host/signet-verify efi-digest "$SIGNET_VM/output/ifs.bin"
+# CAPTURE_VM is the original capture's private VM root, not the rebuild VM.
+bash -o pipefail -c 'python3 host/signet-verify efi-digest "$1" | cmp -s - "$2"' _ \
+    "$SIGNET_VM/output/ifs.bin" "$CAPTURE_VM/private-firmware-root/efi-authenticode.sha256"
 ```
 
 The published `build-ssh-ident.pub` must be used unchanged — its comment included —
 under exactly that relative name, because both the file's content and the recorded
 `local/build-ssh-ident.pub` path enter the image digest (two builds from different
 VM and source directories give the same digest under this recipe). No private key and
-no boot are needed. The resulting digest must equal the pinned
-`--efi-authenticode-sha256`.
+no boot are needed. The comparison returns zero on a match without printing the digest.
+The public bundle does not supply a digest for this comparison.
 
 With `SIGNET_VM`, `SIGNET_PORT` and `SIGNET_WORK` set,
 `host/repro-check.sh "$COMMIT"` builds the commit twice from two different paths
@@ -107,10 +103,9 @@ and reports whether the image is byte-identical, so a mismatch there means the
 digest is not recomputable on that host. `repro-check.sh` runs the full
 `host/demo.sh build`/`reference` path, which boots the guest, so it also needs
 `SIGNET_SSH_KEY` (the private key) and `SIGNET_SSH_IDENT` exported. The verifier
-itself only ever uses the digest. A wrong digest fails closed: the genuine phase's
-PCR 4 replay and quote then disagree with the signed PCRs. When omitted, the
-verifier instead pins PCR 4 from the release reference (private-EFI mode), which
-needs no published digest.
+can also check older digest-pinned or synthetic firmware bundles with
+`--efi-authenticode-sha256`; a wrong digest fails the genuine phase. Do not supply
+this option for current release captures: they verify against the pinned PCR 4.
 
 The tool reads the commit, its tree ID, `host/signet-verify` and
 `image/etc/signet/measure.list` directly from local Git objects, and checks the
@@ -131,9 +126,9 @@ operational status 2; there is no unprotected retry.
 Pin enrollment is a separate trust decision. Hashes in a manifest detect changes
 relative to that manifest; they do not authenticate its author or contents. A
 manifest can be rewritten. An AK file hash identifies the enrolled public key,
-not TPM hardware, an EK certificate or a trusted firmware origin. The firmware
-`--efi-authenticode-sha256` identifies the release application that predicts
-PCR 4; it does not prove which image the guest booted. The key fingerprint pin
+not TPM hardware, an EK certificate or a trusted firmware origin. In a published
+firmware bundle the pinned reference supplies the expected PCR 4; its provenance
+is trusted, not evidence that the offline verifier reconstructed the boot image. The key fingerprint pin
 makes a rewritten controller line detectable relative to the recorded value; it
 does not authenticate gate lines, which stay outside the signed quote. A source
 pin identifies source objects and the verifier; it does not prove which source
@@ -192,7 +187,7 @@ ssh-keygen -t ed25519 -N '' -C signet-evidence-build -f <key path>
 
 The private key is never printed or published; the script prints only its path.
 Run as a normal user, not root (root's `tar` preserves archive modes and fails the
-export check). The script prints every value it uses. It:
+export check). The script prints the public pins, not the private EFI digest. It:
 
 - refuses a commit that is not reachable from `SIGNET_PUBLIC_REF`, which must be
   a full `refs/remotes/` or `refs/tags/` name fetched from the public repository;
@@ -220,7 +215,8 @@ export check). The script prints every value it uses. It:
 - gives each profile a VM directory `$SIGNET_VM/<profile>` and a private
   directory `$SIGNET_VM/private-<profile>` for the demo's work files (including
   the release EFI image), its exports, the captures and the demo log. None of
-  these may ever be published;
+  these may ever be published. Firmware capture also saves the Authenticode digest
+  here and stages its bundle here until the publication checks pass;
 - for baseline and firmware-root, runs `host/demo.sh` with `SIGNET_CAPTURE_DIR`
   set. The demo then boots the provisioned release once more, so the `genuine`
   phase comes from a boot where the gate unseals the key. After every phase it
@@ -236,9 +232,17 @@ export check). The script prints every value it uses. It:
 - requires the publish directory `$SIGNET_EVIDENCE/<profile>`, which must not
   exist beforehand, to end up holding exactly `bundle/` (with only the files its
   manifest lists), `pins.txt` and `build-ssh-ident.pub`, and to name none of the
-  local paths it was given. Otherwise it exits 1 and renames the directory to
-  `$SIGNET_EVIDENCE/<profile>.rejected`, which must not be published; a pre-existing
-  `<profile>.rejected` is refused rather than overwritten.
+  local paths it was given. Firmware capture also checks every candidate filename
+  and file for its private digest (case-insensitive hex or raw bytes), refusing
+  unreadable files or an invalid private digest record. After this check, a copy
+  is made in a mode-0700 staging directory on the destination filesystem, scanned
+  again and compared byte-for-byte before one Linux no-replace rename installs the
+  complete firmware directory. A failed firmware check leaves no new final path;
+  the candidate remains private. An interrupted process cannot expose a partial
+  final directory. An uncatchable termination may leave a hidden staging directory;
+  do not publish it. For baseline and vTPM a failed publication check renames the
+  marked directory to `$SIGNET_EVIDENCE/<profile>.rejected`, which must not be
+  published; a pre-existing rejected directory is never overwritten.
 
 Publish only `bundle/`, `pins.txt` and `build-ssh-ident.pub`.
 
@@ -313,8 +317,8 @@ order 4/8/9/10. `pcrs.bin` and the quote must select SHA-256 PCRs 4/8/9/10.
 | `pcrs.bin` | `tpm2_pcrread -o /tmp/signet-pcrs.bin sha256:4,8,9,10` |
 | `quote.msg`, `quote.sig`, `quote-eventlog`, `nonce.hex` | The firmware-boot quote |
 
-The release EFI application stays in the demo's work directory; only its
-Authenticode digest is pinned.
+The release application and its Authenticode digest stay in the private directory.
+The published reference hash pins the expected PCR 4 along with PCRs 8/9/10.
 
 | Phase | Gate result | Quote against release |
 |---|---|---|
@@ -430,8 +434,9 @@ python3 host/verify_evidence.py verify "$OUT/bundle" "${PINS[@]}"
 ```
 
 The firmware profile uses `--profile signet-firmware-root-v1`, the phases
-`genuine`, `firmware-tampered` and `firmware-restored`, and adds
-`--efi-authenticode-sha256 "$EFI"`. The vTPM profile uses
+`genuine`, `firmware-tampered` and `firmware-restored`, and the same remaining
+pin arguments as baseline. Do not add an EFI digest to capture, pack or verify.
+The vTPM profile uses
 `--profile signet-vtpm-stage2-v1` with the three phases `genuine`, `tampered`
 and `restored` captured from the demo's per-phase work directories (no
 `--serial`, no `--key-fingerprint`), plus the top-level `state_checks.json`
@@ -481,9 +486,9 @@ restored/  ...                                                    gate.log check
 ```
 
 The firmware bundle uses `genuine/`, `firmware-tampered/`, `firmware-restored/`
-with the same per-phase files (PCR files are 128 bytes) plus no image: the
-release EFI application is recorded only as `efi_authenticode_sha256` in the
-manifest. The vTPM bundle has `genuine/`, `tampered/` and `restored/` directories
+with the same per-phase files (PCR files are 128 bytes). Current releases have
+no EFI image, have `null` in the manifest's `efi_authenticode_sha256` field, and
+record `--pcr4` (the reference's PCR 4) in the command transcripts. The vTPM bundle has `genuine/`, `tampered/` and `restored/` directories
 without `gate.log`, plus a top-level `state_checks.json`. The host-chain bundle
 has `genuine/` and `tampered/` directories plus the top-level `bind-quote.msg`,
 `bind-quote.sig`, `bind-ak.pem` and `bind-reference.pcrs` (the guest's quote the host quotes
@@ -492,7 +497,7 @@ has `guest-a/` and `guest-b/` directories.
 
 `manifest.json` keys: `profile`, `evidence_class`, `source`, `ak_sha256`,
 `reference_sha256`, `files`, `key_fingerprint` (baseline and firmware),
-`efi_authenticode_sha256` (firmware, optional), `bind_nonce`, `tampered_bind_nonce`,
+`efi_authenticode_sha256` (firmware, null for private-EFI captures), `bind_nonce`, `tampered_bind_nonce`,
 `guest_id`, `guest_ak_name`, `guest_ak_sha256` and `guest_reference_sha256` (host-chain), and
 `guest_b_ak_sha256` and `guest_b_reference_sha256` (two-guest). `source` carries
 `commit`, `tree`, `verifier_sha256`, `log_format` (1 or 2, from the pinned commit's
@@ -524,12 +529,12 @@ the pinned source.
   failure naming PCR 9; genuine and restored must be identical, and the tamper
   must change exactly the PCR 9 controller digest.
 - Firmware: the quote's signed digest must equal the SHA-256 of the guest's live
-  `pcrs.bin` (4/8/9/10 in TPM order); `reference --efi-authenticode` must exit 0
+  `pcrs.bin` (4/8/9/10 in TPM order); `reference --pcr4` must exit 0
   for genuine/restored and fail with `replay disagrees ... on PCR 4` for
-  firmware-tampered; `verify --efi-authenticode` against the release must be
+  firmware-tampered; `verify --pcr4` against the release must be
   0/1/0 (genuine/firmware-tampered/firmware-restored) with the tampered failure naming the firmware PCR 4 prediction; the
   tampered `pcrs.bin` must keep PCRs 8/9/10 equal to the release. The bundle
-  shows that the tampered boot's PCR 4 differs from the release prediction while
+  shows that the tampered boot's PCR 4 differs from the pinned release PCR 4 while
   PCRs 8/9/10 hold; it does not show which byte of the image changed.
 - vTPM: every phase's quote must verify against its own replayed PCRs (signature,
   nonce and quote-to-log binding), and `verify --require-signet-pcrs` against the

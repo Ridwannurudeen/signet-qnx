@@ -37,6 +37,7 @@ DEMO_PID=
 ACTIVE_VM=
 PROBE_VM=
 SSH_IDENT=
+DELIVERY_STAGE=
 
 # The ownership marker a directory receives when created. It holds the directory's
 # own path plus the canonical SIGNET_VM and SIGNET_EVIDENCE, so a marker copied by
@@ -250,6 +251,12 @@ kill_demo_session() {
 
 cleanup() {
     local status=$? live
+    if [ -n "$DELIVERY_STAGE" ]; then
+        # Only the private mktemp workspace created by this invocation.
+        case "$DELIVERY_STAGE" in
+            "$SIGNET_EVIDENCE"/.firmware-root.stage.*) rm -rf -- "$DELIVERY_STAGE" ;;
+        esac
+    fi
     kill_demo_session
     if [ -n "$ACTIVE_VM" ]; then
         SIGNET_VM=$ACTIVE_VM bash "$REPO/host/stop-vm.sh" || status=1
@@ -311,9 +318,17 @@ run_demo() {
     local mode=$1 vm=$2 rc=0 live
     shift 2
     lock
-    mark_owned_dir "$OUT"
+    if [ "$profile" = firmware-root ]; then
+        # The final path must stay absent until the complete checked tree is installed.
+        if [ -e "$OUT" ] || [ -L "$OUT" ]; then
+            echo "capture-evidence: publication destination already exists" >&2
+            return 1
+        fi
+    else
+        mark_owned_dir "$OUT"
+    fi
     mark_owned_dir "$VM"
-    mark_owned_dir "$PRIVATE"
+    (umask 077; mark_owned_dir "$PRIVATE")
     mkdir "$PRIVATE/captures"
     # Stage the evidence build key at a fixed relative path inside the VM. The demo
     # runs mkqnximage from $VM, so passing the relative SIGNET_SSH_IDENT records
@@ -367,8 +382,12 @@ validate_pub() {
 # The publish directory must hold exactly bundle/ with only the files its manifest
 # lists, pins.txt and build-ssh-ident.pub; nothing in it may name a local path.
 check_publishable() {
+    local OUT=$1
+    if [ "$profile" = firmware-root ]; then
+        python3 "$REPO/host/check-private-efi.py" "$OUT" "$PRIVATE/efi-authenticode.sha256" || return 1
+    fi
     validate_pub "$OUT/build-ssh-ident.pub" || return 1
-    python3 - "$OUT" <<'EOF' || return 1
+    python3 - "$OUT" "$profile" <<'EOF' || return 1
 import json
 import os
 import stat
@@ -376,9 +395,11 @@ import sys
 
 out = sys.argv[1]
 bundle = os.path.join(out, "bundle")
-# The ownership marker lives in OUT until check_publishable succeeds; it is never
-# part of the published set and is ignored here.
-if sorted(name for name in os.listdir(out) if name != ".signet-owned") != ["build-ssh-ident.pub", "bundle", "pins.txt"]:
+# Baseline/vTPM write directly to a marked OUT; firmware candidates have no marker.
+names = set(os.listdir(out))
+if sys.argv[2] != "firmware-root":
+    names.discard(".signet-owned")
+if names != {"build-ssh-ident.pub", "bundle", "pins.txt"}:
     sys.exit("publish directory holds more than bundle/, pins.txt and build-ssh-ident.pub")
 with open(os.path.join(bundle, "manifest.json"), "rb") as manifest:
     expected = set(json.load(manifest)["files"]) | {"manifest.json"}
@@ -482,7 +503,7 @@ fi
 export SIGNET_PORT QNX_SDP SIGNET_SWTPM SIGNET_SSH_KEY
 
 # The demos build from this export. These are the conditions host/repro-check.sh builds
-# under, so the pinned EFI digest can be recomputed from a rebuild.
+# under, so the owner can recompute the EFI digest privately from a rebuild.
 umask 022
 export SOURCE_DATE_EPOCH=946684800 LC_ALL=C TZ=UTC
 
@@ -543,8 +564,9 @@ for profile in "${PROFILES[@]}"; do
               --reference-sha256 "$(sha "$exports/genuine/reference-orig.pcrs")"
               --key-fingerprint "$(tr -d '\r\n' < "$exports/genuine/key.fingerprint")")
         if [ "$profile" = firmware-root ]; then
-            pins+=(--efi-authenticode-sha256
-                   "$(python3 "$REPO/host/signet-verify" efi-digest "$PRIVATE/work/release.efi")")
+            # Do not pass this private value as an argument or write it to transcripts.
+            (umask 077; python3 "$REPO/host/signet-verify" efi-digest "$PRIVATE/work/release.efi" \
+                > "$PRIVATE/efi-authenticode.sha256")
         fi
         for phase in "${phases[@]}"; do
             evidence capture --phase "$phase" --work "$exports/$phase" \
@@ -580,17 +602,25 @@ for profile in "${PROFILES[@]}"; do
             "$PRIVATE/work/guest-trial.log" "$PRIVATE/captures/state_checks.json"
         ;;
     esac
-    evidence pack --captures "$PRIVATE/captures" --output "$OUT/bundle" \
+    candidate=$OUT
+    if [ "$profile" = firmware-root ]; then
+        # A failed pack, verification or privacy scan must leave even rejected
+        # artifacts outside the publish tree. Only checked files may leave PRIVATE.
+        candidate=$PRIVATE/publication
+        mkdir "$candidate"
+    fi
+    evidence pack --captures "$PRIVATE/captures" --output "$candidate/bundle" \
         --evidence-class recorded-local --source "$SIGNET_SOURCE" "${pins[@]}"
-    evidence verify "$OUT/bundle" --source "$SIGNET_SOURCE" "${pins[@]}"
+    evidence verify "$candidate/bundle" --source "$SIGNET_SOURCE" "${pins[@]}"
     {
         printf '%s ' "${pins[@]}"
         echo
         echo "# git -c tar.umask=0002 archive --format=tar $SIGNET_SOURCE_COMMIT | sha256sum: $ARCHIVE_SHA256"
-    } > "$OUT/pins.txt"
-    cp -- "$VM/local/build-ssh-ident.pub" "$OUT/build-ssh-ident.pub"
-    if ! check_publishable; then
+    } > "$candidate/pins.txt"
+    cp -- "$VM/local/build-ssh-ident.pub" "$candidate/build-ssh-ident.pub"
+    if ! check_publishable "$candidate"; then
         echo "capture-evidence: $OUT is NOT publishable" >&2
+        [ "$profile" != firmware-root ] || exit 1   # nothing reached the publish tree
         if [ -e "$OUT.rejected" ] || [ -L "$OUT.rejected" ]; then
             echo "capture-evidence: $OUT.rejected already exists; refusing to overwrite it" >&2
             exit 1
@@ -601,9 +631,24 @@ for profile in "${PROFILES[@]}"; do
         write_marker "$OUT.rejected"
         exit 1
     fi
-    # Strip the marker only once the bundle is verified publishable, so an
-    # unpublishable output (or a refused .rejected) is never left unmarked.
-    rm -f -- "$OUT/.signet-owned"
+    if [ "$candidate" != "$OUT" ]; then
+        # The roots can be different filesystems. Copy inside a 0700 directory on
+        # the destination filesystem, never into OUT. Check the actual copy; its
+        # final name becomes visible in a single no-replace rename, or not at all.
+        DELIVERY_STAGE=$(mktemp -d -- "$SIGNET_EVIDENCE/.firmware-root.stage.XXXXXXXX")
+        delivery=$DELIVERY_STAGE/payload
+        cp -R -- "$candidate" "$delivery"
+        check_publishable "$delivery" || { echo "capture-evidence: delivery is NOT publishable" >&2; exit 1; }
+        diff -qr --no-dereference -- "$candidate" "$delivery" > /dev/null || {
+            echo "capture-evidence: staged delivery differs from checked evidence" >&2; exit 1;
+        }
+        python3 "$REPO/host/check-private-efi.py" --install "$delivery" "$OUT"
+        rmdir "$DELIVERY_STAGE"
+        DELIVERY_STAGE=
+    else
+        # An unpublishable output (or a refused .rejected) keeps its marker.
+        rm -f -- "$OUT/.signet-owned"
+    fi
     echo "capture-evidence: $profile bundle verified; publish only $OUT, with these pins:"
     cat "$OUT/pins.txt"
 done

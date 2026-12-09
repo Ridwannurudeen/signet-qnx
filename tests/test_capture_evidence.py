@@ -38,7 +38,8 @@ kill "$pid"
 rm "$SIGNET_VM/output/qemu.pid"
 echo "stop $SIGNET_VM" >> "$STUB_LOG"
 """
-TOOL = """import json
+TOOL = """import hashlib
+import json
 import os
 import shutil
 import sys
@@ -63,6 +64,12 @@ elif command == "pack":
     if os.environ["STUB_PACK"] == "leak":
         with open(os.path.join(option["--output"], "genuine", "ak.pem"), "w") as leak:
             leak.write(option["--source"])
+    if os.environ["STUB_PACK"] == "private-hash":
+        # Unexpected text in an otherwise allowed binary artifact, across a scan boundary.
+        with open(os.path.join(option["--output"], "genuine", "ak.pem"), "wb") as leak:
+            leak.write(b"A" * (65536 - 3) + hashlib.sha256(b"efi" + bytes([10])).hexdigest().upper().encode())
+if "--efi-authenticode-sha256" in option:
+    sys.exit("capture passed a private pin")
 print(command, "ok")
 """
 FLOCK = """#!/bin/bash
@@ -180,6 +187,13 @@ class CaptureEvidenceTests(unittest.TestCase):
         shutil.copy(REPO / SCRIPT, self.source / SCRIPT)
         shutil.copy(
             REPO / "host/validate-pubkey.py", self.source / "host/validate-pubkey.py"
+        )
+        shutil.copy(REPO / "host/check-private-efi.py", self.source / "host/check-private-efi.py")
+        (self.source / "host/signet-verify").write_text(
+            "import hashlib, os, sys\nfrom pathlib import Path\n"
+            "assert sys.argv[1] == 'efi-digest'\n"
+            "print('invalid' if os.environ.get('BAD_DIGEST') else "
+            "hashlib.sha256(Path(sys.argv[2]).read_bytes()).hexdigest())\n"
         )
         (self.source / "host/demo.sh").write_text(type(self).DEMO_STUB)
         (self.source / "host/stop-vm.sh").write_text(STOP)
@@ -428,6 +442,63 @@ class CaptureEvidenceTests(unittest.TestCase):
         )
         self.assertIn("publish only " + str(publish), result.stdout)
         self.assertIn(args, result.stdout)
+
+    def test_firmware_keeps_its_digest_private(self):
+        self._install_probes()
+        result = self.run_script("firmware-root")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        private = self.root / "vm/private-firmware-root/efi-authenticode.sha256"
+        digest = hashlib.sha256(b"efi\n").hexdigest()
+        self.assertEqual(private.read_text(), digest + "\n")
+        self.assertEqual(private.stat().st_mode & 0o777, 0o600)
+        publish = self.root / "evidence/firmware-root"
+        self.assertEqual(sorted(os.listdir(publish)), ["build-ssh-ident.pub", "bundle", "pins.txt"])
+        self.assertNotIn("--efi-authenticode-sha256", (publish / "pins.txt").read_text())
+        self.assertNotIn(digest, (result.stdout + result.stderr).lower())
+        for path in publish.rglob("*"):
+            if path.is_file():
+                self.assertFalse(digest.encode() in path.read_bytes().lower())
+
+    def test_firmware_leak_or_invalid_private_record_stays_out_of_publication(self):
+        self._install_probes()
+        for overrides in ({"STUB_PACK": "private-hash"}, {"BAD_DIGEST": "1"}):
+            with self.subTest(overrides=overrides):
+                result = self.run_script("firmware-root", **overrides)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("private digest check", result.stderr)
+                self.assertNotIn("publish only", result.stdout)
+                self.assertFalse((self.root / "evidence/firmware-root").exists())
+                self.assertEqual(sorted(os.listdir(self.root / "evidence")), [])
+                self.assertEqual(self.run_script("clean", "firmware-root").returncode, 0)
+
+    def test_firmware_delivery_failures_never_install_a_partial_tree(self):
+        self._install_probes()
+        cp = self.stubs / "cp"
+        cp.write_text("""#!/bin/bash
+if [[ ${!#} == */.firmware-root.stage.*/payload ]]; then
+    case "$DELIVERY_FAULT" in
+      copy) mkdir -- "${!#}"; touch "${!#}/partial"; exit 1 ;;
+      corrupt) /bin/cp "$@" && echo changed >> "${!#}/pins.txt"; exit ;;
+      leak) /bin/cp "$@" && cat "$SIGNET_VM/private-firmware-root/efi-authenticode.sha256" >> "${!#}/pins.txt"; exit ;;
+      conflict) mkdir -- "$SIGNET_EVIDENCE/firmware-root" || exit 1 ;;
+    esac
+fi
+exec /bin/cp "$@"
+""")
+        cp.chmod(0o755)
+        out = self.root / "evidence/firmware-root"
+        for fault in ("copy", "corrupt", "leak", "conflict"):
+            with self.subTest(fault=fault):
+                result = self.run_script("firmware-root", DELIVERY_FAULT=fault)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("publish only", result.stdout)
+                if fault == "conflict":
+                    self.assertTrue(out.is_dir())
+                    self.assertEqual(list(out.iterdir()), [])  # even empty destinations survive
+                else:
+                    self.assertFalse(out.exists())
+                self.assertEqual(list(out.parent.glob(".firmware-root.stage.*")), [])
+                self.assertEqual(self.run_script("clean", "firmware-root").returncode, 0)
 
     def test_busy_lock_never_runs_the_demo(self):
         result = self.run_script("baseline", STUB_BUSY="1000")

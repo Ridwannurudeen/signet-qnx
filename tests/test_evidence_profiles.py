@@ -556,6 +556,16 @@ class FirmwareProfileTests(FormatPinTests, Base):
         self.assertIn("firmware-root", result.stdout)
         manifest = json.loads((bundle / "manifest.json").read_text())
         self.assertIsNone(manifest["efi_authenticode_sha256"])
+        for path in bundle.rglob("*"):
+            if path.is_file():
+                content = path.read_bytes()
+                self.assertFalse(self.efi_authenticode.encode() in content.lower())
+                self.assertFalse(bytes.fromhex(self.efi_authenticode) in content)
+        for phase in EVIDENCE["FIRMWARE_PHASES"]:
+            checks = json.loads((bundle / phase / "checks.json").read_text())
+            for command in ("reference", "verify_release"):
+                self.assertIn("--pcr4", checks[command]["argv"])
+                self.assertNotIn("--efi-authenticode", checks[command]["argv"])
 
     def _private_subject(self):
         bundle, pins = self._build_private_efi_bundle()

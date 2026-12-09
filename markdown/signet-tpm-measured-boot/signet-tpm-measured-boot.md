@@ -897,6 +897,9 @@ single-application boot sequence and strict unsigned contiguous PE32+ layouts fo
 x86_64 and aarch64. It rejects certificate tables, section gaps/overlaps and trailing
 data. It does not replay a guest-provided firmware event log. Extra boot attempts,
 another firmware sequence or an unsupported image layout are outside this profile.
+This is the live, local check. The [offline release bundle](../../docs/EVIDENCE.md) instead
+checks PCR 4 against the pinned release reference; it contains neither the EFI image nor its
+Authenticode digest.
 
 ARM UEFI is a separate configured path, not an automatic extension of the x86_64
 commands above. It needs the licensed QNX QEMU `virt` BSP with `startup-qemu-virt`,

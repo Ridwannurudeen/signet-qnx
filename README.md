@@ -178,9 +178,9 @@ checks a bundle with no QNX, TPM, VM, SSH or listening port. Five profiles are s
 `qvm` virtual TPM device), `signet-vtpm-host-chain-v1` (the outer host's own quote bound to the
 guest quote) and `signet-vtpm-two-guest-v1` (two concurrent guests). Supply the expected
 profile, the source commit, the public-AK file hash and the release-reference hash
-independently of the bundle; the gate profiles also take the sealed-key fingerprint, and the
-firmware profile optionally takes the release EFI application's Authenticode SHA-256, never the
-image. `verify --json <path>` writes the `signet-report-v1` summary the evidence inspector
+independently of the bundle; the gate profiles also take the sealed-key fingerprint. Published
+firmware evidence checks PCR 4 against the pinned release reference. Neither the release EFI
+image nor its Authenticode digest is published. `verify --json <path>` writes the `signet-report-v1` summary the evidence inspector
 renders.
 The tool re-runs the pinned `host/signet-verify` and rejects any change to the signed quote,
 the event log's digests or its PCR 9 path list, the PCR files, the recorded verifier
@@ -216,7 +216,7 @@ public repository; the explicit `tar.umask=0002` makes the digest independent of
 | Claim | Prove it on the guest | Verify the published bundle with |
 |---|---|---|
 | Signet's TPM resource manager and device TCTI measure selected files into PCRs 8/9/10; a host verifier replays the log, checks the signed quote over a fresh nonce, and rejects a changed PCR 9 so the gate refuses to unseal the key. | `bash host/demo.sh all` | `python3 host/verify_evidence.py verify <baseline-bundle> --profile signet-baseline-pcr8-10-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF" --key-fingerprint "$KEY"` |
-| On the configured UEFI path, firmware measures the release EFI application (kernel and complete IFS) into PCR 4 before QNX starts; the host predicts PCR 4. A flipped kernel byte moves PCR 4 while PCRs 8-10 stay unchanged, the verifier rejects and the gate stays shut; restoring the byte recovers. | `bash host/demo.sh firmware-root` | `python3 host/verify_evidence.py verify <firmware-bundle> --profile signet-firmware-root-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF" --key-fingerprint "$KEY" --efi-authenticode-sha256 "$EFI"` |
+| On the configured UEFI path, firmware measures the release EFI application (kernel and complete IFS) into PCR 4 before QNX starts; the host predicts PCR 4. A flipped kernel byte moves PCR 4 while PCRs 8-10 stay unchanged, the verifier rejects and the gate stays shut; restoring the byte recovers. | `bash host/demo.sh firmware-root` | `python3 host/verify_evidence.py verify <firmware-bundle> --profile signet-firmware-root-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF" --key-fingerprint "$KEY"` |
 | A QNX Hypervisor guest runs Signet's driver through our `qvm` TPM device, backed by `vtpmd` running in the QNX host, with state sealed to the host TPM. | `SIGNET_STAGE2=1 bash host/demo-vtpm.sh` (with the variables below) | `python3 host/verify_evidence.py verify <vtpm-bundle> --profile signet-vtpm-stage2-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF"` (an internal-consistency check, not an independent check of the run) |
 | The outer QNX host measures its own boot into its TPM, and that host quote is bound to the guest quote of the same run; the guest state refuses to open on a tampered host. | `SIGNET_STAGE2=1 SIGNET_HOST_CHAIN=1 bash host/demo-vtpm.sh` (with the variables below) | `bash host/verify-host-chain.sh "$PWD" <commit> <work-dir>` writes `<work-dir>/host-chain/pins.txt`; then `python3 host/verify_evidence.py verify <host-chain-bundle> --source "$PWD" $(head -n 1 <work-dir>/host-chain/pins.txt)` |
 | Two concurrent Hypervisor guests each attest under their own attestation key, nonce and reference. | `SIGNET_STAGE2=1 SIGNET_TWO_GUEST=1 bash host/demo-vtpm.sh` (with the variables below) | `bash host/verify-two-guest.sh "$PWD" <commit> <work-dir>` writes `<work-dir>/l3/pins.txt`; then `python3 host/verify_evidence.py verify <two-guest-bundle> --source "$PWD" $(head -n 1 <work-dir>/l3/pins.txt)` |
@@ -230,20 +230,12 @@ export SIGNET_VM=/absolute/path/to/an/unused/vm-directory SIGNET_PORT=2230 SIGNE
 
 The ARM Hypervisor images the demo boots are built first; [docs/VTPM.md](docs/VTPM.md) lists the build steps and the `SIGNET_STAGE2` options.
 
-The offline firmware check needs no QNX: `$EFI` is the Authenticode SHA-256 that firmware
-measures, published instead of the QNX-containing image. The digest is recomputable by anyone who
-has the same QNX SDP release and the published build key: set `umask 022`, export the pinned commit
-with `git archive --mtime=@946684800`, export `SOURCE_DATE_EPOCH=946684800 LC_ALL=C TZ=UTC`, build
-the x86_64 UEFI image without booting it (`make ARCH=x86_64 clean all`, then copy the published
-`build-ssh-ident.pub` unchanged to `$SIGNET_VM/local/build-ssh-ident.pub` and run `build-image.sh`
-with `SIGNET_SSH_IDENT=local/build-ssh-ident.pub`), and run `python3 host/signet-verify efi-digest`
-on the built `output/ifs.bin`. The `.pub` content and its relative name both enter the image, so
-they must be used unchanged; no private key and no boot are needed. This has not yet been
-independently reproduced by a third party; those are the conditions the bundle was captured under,
-and the ones `host/repro-check.sh` uses to test whether a host reproduces the build
-(`repro-check.sh` runs the full demo and so also needs `SIGNET_SSH_KEY` and `SIGNET_SSH_IDENT`).
-[The evidence guide](docs/EVIDENCE.md) gives the exact steps. The
-vTPM bundle shows internal consistency: the quote verifies under the attestation key the
+The live firmware demo predicts PCR 4 from a locally held release image. The offline judge
+instead uses PCR 4 from the independently pinned release reference; it checks signatures,
+recorded nonces and PCR replay without QNX, the image or its digest. It does not independently
+reconstruct the image. An SDP owner can privately rebuild and compare the Authenticode digest
+using the [evidence guide](docs/EVIDENCE.md#trust-and-prerequisites); no third-party reproduction
+is claimed. The vTPM bundle shows internal consistency: the quote verifies under the attestation key the
 guest created in that run, over a nonce generated on the host for that capture and built into
 the guest image, and its PCRs equal the host's prediction from the built image. That the run
 took place rests on the maintainers' recorded run.
