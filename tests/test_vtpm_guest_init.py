@@ -73,6 +73,10 @@ class VtpmGuestInitTests(unittest.TestCase):
                 self.assertEqual(names.count("signet-measure"), 1)
                 self.assertNotIn("tpmprobe", names)
                 self.assertEqual(calls[2][1:5], ["-S", "-T", "device:/dev/tpm0", "-l"])
+                if marker == "PROVISION":
+                    self.assertEqual(calls[2][-1], "/dev/null")
+                else:
+                    self.assertTrue(calls[2][-1].endswith("/boot/vtpm-measure.list"))
                 self.assertIn(f"SIGNET VTPM {marker} READY", result.stdout)
 
     def test_failed_measurer_blocks_tpm_actions_and_ready_marker(self):

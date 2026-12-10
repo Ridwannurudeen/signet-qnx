@@ -15,7 +15,7 @@
  * the fail-closed outcome.
  *
  * Usage: signet-measure [-S] [-T tcti] [-l log] manifest
- * -S initializes a fresh vTPM before measurement (not for firmware-started hosts).
+ * -S starts a vTPM before measurement; already-started TPMs retain their PCRs.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -303,6 +303,9 @@ int main(int argc, char **argv) {
     }
     if (startup) {
         rc = Esys_Startup(esys, TPM2_SU_CLEAR);
+        if (rc == TPM2_RC_INITIALIZE) {
+            fprintf(stderr, "signet-measure: TPM2_Startup: already started; PCRs have not been reset\n");
+        }
         if (rc != TSS2_RC_SUCCESS && rc != TPM2_RC_INITIALIZE) {
             fprintf(stderr, "signet-measure: TPM2_Startup: rc 0x%x\n", rc);
             Esys_Finalize(&esys);

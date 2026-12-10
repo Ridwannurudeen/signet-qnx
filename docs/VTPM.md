@@ -62,11 +62,17 @@ The runner boots it with QEMU `virtualization=on,gic-version=3`, and configures
 a GICv3 inner guest. The inner image carries Signet's driver, device TCTI and
 measurement program plus the installed TPM tools. A fresh nonce is embedded
 for the run. After checking its action, the guest starts its TPM through
-`signet-measure -S` and measures the selected Signet files. Provisioning then creates
-the keys; attestation reads the PCRs and emits public attestation artifacts through a
+`signet-measure -S`. Provisioning uses an empty manifest (`/dev/null`) to start the
+TPM without extending PCRs, then creates the keys. Attestation measures the selected
+Signet files once, reads the PCRs and emits public attestation artifacts through a
 dedicated console file. The host compares the live PCR replay with values
 predicted from the Signet files packed into the freshly built IFS (and
 `image/vtpm-guest.sh`), then verifies the nonce and signature.
+
+An already-started TPM is accepted with a warning that PCRs were not reset: the
+external backend starts with `startup-clear` and stays running between provision
+and attest. Startup success alone is not evidence that PCRs were zero; the replay
+and quote must still match the build-time prediction.
 
 `SIGNET_VTPM_PORT` selects the external backend's TCP port (default 23250).
 The demonstration creates fresh per-guest state and leaves evidence in

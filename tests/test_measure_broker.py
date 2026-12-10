@@ -419,7 +419,12 @@ static inline void OPENSSL_cleanse(void *data, size_t n) {
 static const char *skip_paths[MAX_SKIP];
 static unsigned skip_count;
 static unsigned seen[16], files;
-static int measure_file(unsigned pcr, const char *path) { (void)path; seen[pcr]++; files++; return 0; }
+static int measure_file(unsigned pcr, const char *path) {
+    for (unsigned i = 0; i < skip_count; i++) {
+        if (strcmp(skip_paths[i], path) == 0) return 0;
+    }
+    seen[pcr]++; files++; return 0;
+}
 static int measure_dir(unsigned pcr, const char *path) { (void)pcr; (void)path; return 0; }
 """ + manifest + r"""
 int main(int argc, char **argv) {
@@ -439,6 +444,10 @@ int main(int argc, char **argv) {
                            capture_output=True, text=True)
             target = root / "file"
             target.write_text("x")
+            result = subprocess.run([str(binary), "/dev/null"],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.split(), ["0", "0", "0"])
             for pcr, accepted in ((8, True), (10, True), (15, True), (7, False),
                                   (11, False), (16, False)):
                 with self.subTest(pcr=pcr):
@@ -454,6 +463,10 @@ int main(int argc, char **argv) {
                         self.assertIn("PCR 11 is reserved for signet-gate", result.stderr)
             for label, text, accepted, count in (
                 ("blank, comment and whitespace lines", f"\n# note\n  \t\n8 {target}\n", True, "1"),
+                ("CRLF measurement", f"8 {target}\r\n", True, "1"),
+                ("C whitespace measurement", f"\t8\v{target}\f\r\n", True, "1"),
+                ("CRLF exclusion", f"8 {target}\n!\t{target}\r\n", True, "0"),
+                ("C whitespace exclusion", f"8 {target}\n!\v{target}\f\r\n", True, "0"),
                 ("trailing field", f"8 {target} extra\n", False, "0"),
                 ("path without a PCR", f"{target}\n", False, "0"),
                 ("PCR without a path", "8\n", False, "0"),
@@ -531,7 +544,9 @@ int main(int argc, char **argv) {
     def test_opt_in_vtpm_startup_precedes_measurement_and_fails_closed(self):
         for scenario in (19, 20, 21):
             with self.subTest(scenario=scenario):
-                self.run_scenario("measure", scenario)
+                stderr = self.run_scenario("measure", scenario)
+                if scenario == 20:
+                    self.assertIn("already started; PCRs have not been reset", stderr)
 
     def test_completion_open_failure_preserves_other_invocation_marker(self):
         for scenario in (15, 17):

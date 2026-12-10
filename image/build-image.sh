@@ -46,16 +46,20 @@ if [ "$SECPOL" = secure ]; then
     echo '10 /proc/boot/secpol.bin' >> "$VM/local/signet-measure.list"
 fi
 
-# Every program the image installs under /system/bin must be measured into PCR 9.
+# Every installed TPM program, library and configuration must be measured.
 require_measured() {
     # Check the effective manifest that the image actually installs. An explicit
     # exclusion wins at runtime regardless of where it appears in the file.
-    awk -v path="/system/bin/$1" '
-        /^!/ { sub(/^![[:space:]]*/, ""); if ($1 == path) excluded=1; next }
-        !/^#/ && $2 == path { records++; if (NF == 2 && $1 == "9") pcr9++ }
-        END { exit !(records == 1 && pcr9 == 1 && !excluded) }
+    # scanf uses C whitespace, including CR in CRLF files; awk's default field
+    # splitting does not. Keep the runtime's first-column comment/exclusion rule.
+    awk -v pcr="$1" -v path="$2" '
+        /^!/ { sub(/^!/, ""); gsub(/[[:space:]]/, " "); if ($1 == path) excluded=1; next }
+        /^#/ { next }
+        { gsub(/[[:space:]]/, " ") }
+        $2 == path { records++; if (NF == 2 && $1 == pcr) matching++ }
+        END { exit !(records == 1 && matching == 1 && !excluded) }
     ' "$VM/local/signet-measure.list" || {
-        echo "$1 is not in image/etc/signet/measure.list as one non-excluded PCR 9 entry" >&2
+        echo "$2 is not in image/etc/signet/measure.list as one non-excluded PCR $1 entry" >&2
         exit 1
     }
 }
@@ -66,31 +70,38 @@ require_measured() {
     echo "# Signet: QNX TCG stack from the SDP"
     for f in usr/lib/libtss2-mu.so.1 usr/lib/libtss2-sys.so.1 usr/lib/libtss2-rc.so.1 \
              usr/lib/libtss2-esys.so.1 usr/lib/libtss2-tctildr.so.1; do
+        require_measured 9 "/system/lib/${f##*/}"
         echo "lib/${f##*/}=$f"
     done
+    require_measured 9 "/system/lib/libtss2_helper.so.1"
     echo "lib/libtss2_helper.so.1=lib/libtss2_helper.so.1"
+    require_measured 9 "/system/lib/libtcti_tabrm.so.1"
     echo "lib/libtcti_tabrm.so.1=lib/libtcti_tabrm.so.1"
     # tctildr resolves the name "tabrm" to libtss2-tcti-tabrm.so.0; the SDP ships the same
     # library as libtcti_tabrm.so.1, so install it under both names.
+    require_measured 9 "/system/lib/libtss2-tcti-tabrm.so.0"
     echo "lib/libtss2-tcti-tabrm.so.0=lib/libtcti_tabrm.so.1"
+    require_measured 9 "/system/lib/dll/tabrm_rm_mod_intel.so"
     echo "lib/dll/tabrm_rm_mod_intel.so=lib/dll/tabrm_rm_mod_intel.so"
-    require_measured tabrm
+    require_measured 9 /system/bin/tabrm
     echo "[perms=0755] bin/tabrm=sbin/tabrm"
     for f in "$QNX_TARGET"/"$ARCH"/usr/bin/tpm2_*; do
         case $f in *.sym) continue ;; esac
-        require_measured "${f##*/}"
+        require_measured 9 "/system/bin/${f##*/}"
         echo "[perms=0755] bin/${f##*/}=usr/bin/${f##*/}"
     done
     echo "# Signet"
     for f in devc-tpm tpmprobe signet-measure signet-controller; do
-        require_measured "$f"
+        require_measured 9 "/system/bin/$f"
         echo "[perms=0755] bin/$f=$REPO/build/$ARCH/$f"
     done
     for f in signet-gate signet-provision signet-quote; do
-        require_measured "$f"
+        require_measured 9 "/system/bin/$f"
         echo "[perms=0755] bin/$f=$REPO/image/bin/$f"
     done
+    require_measured 9 "/system/lib/libtss2-tcti-device.so.0"
     echo "lib/libtss2-tcti-device.so.0=$REPO/build/$ARCH/libtss2-tcti-device.so.0"
+    require_measured 10 "/system/etc/tabrm.cfg"
     echo "etc/tabrm.cfg=$REPO/image/etc/tabrm.cfg"
     echo "etc/signet/measure.list=$VM/local/signet-measure.list"
     echo "etc/signet/pcrs=$VM/local/signet-pcrs"

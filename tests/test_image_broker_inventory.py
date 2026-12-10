@@ -31,18 +31,46 @@ class BrokerInventoryTests(unittest.TestCase):
             tool = fake / "mkqnximage"
             tool.write_text('#!/bin/sh\n: > "$TEST_PACKAGED"\n')
             tool.chmod(0o755)
-            for name, row, good in (
+            cases = [
                 ("listed", BROKER, True),
                 ("absent", "", False),
                 ("source path", "9 /sbin/tabrm", False),
                 ("wrong register", "10 /system/bin/tabrm", False),
                 ("excluded", BROKER + "\n!\t/system/bin/tabrm", False),
                 ("duplicated", BROKER + "\n" + BROKER, False),
+                ("CRLF record", BROKER + "\r", True),
+                ("CRLF exclusion", BROKER + "\n!\t/system/bin/tabrm\r", False),
+                ("whitespace record", "\t9\v/system/bin/tabrm\f\r", True),
+                ("whitespace exclusion", BROKER + "\n!\v/system/bin/tabrm\f\r", False),
+            ]
+            cases = [(name, BROKER, row, good) for name, row, good in cases]
+            for path, pcr in (
+                ("lib/libtss2-mu.so.1", 9),
+                ("lib/libtss2-sys.so.1", 9),
+                ("lib/libtss2-rc.so.1", 9),
+                ("lib/libtss2-esys.so.1", 9),
+                ("lib/libtss2-tctildr.so.1", 9),
+                ("lib/libtss2_helper.so.1", 9),
+                ("lib/libtcti_tabrm.so.1", 9),
+                ("lib/libtss2-tcti-tabrm.so.0", 9),
+                ("lib/dll/tabrm_rm_mod_intel.so", 9),
+                ("lib/libtss2-tcti-device.so.0", 9),
+                ("etc/tabrm.cfg", 10),
             ):
+                record = f"{pcr} /system/{path}"
+                self.assertIn(record + "\n", base)
+                for name, row in (
+                    ("absent", ""),
+                    ("excluded", record + f"\n! /system/{path}\r"),
+                    ("wrong register", f"{10 if pcr == 9 else 9} /system/{path}"),
+                    ("duplicated", record + "\n" + record),
+                ):
+                    cases.append((path + " " + name, record, row, False))
+            for name, record, row, good in cases:
                 with self.subTest(name=name):
-                    manifest.write_text(base.replace(BROKER + "\n", row + "\n"))
+                    manifest.write_bytes(base.replace(record + "\n", row + "\n").encode())
                     called.unlink(missing_ok=True)
-                    vm = work / ("vm-" + name.replace(" ", "-"))
+                    vm = work / ("vm-" + name.replace(" ", "-").replace("/", "-"))
                     env = dict(os.environ, PATH=str(fake) + ":" + os.environ["PATH"],
                                QNX_SDP=str(sdp), SIGNET_VM=str(vm), SIGNET_ARCH="x86_64",
                                SIGNET_BOOT_MODE="uefi", SIGNET_SECPOL="secure", TEST_PACKAGED=str(called))
@@ -54,4 +82,4 @@ class BrokerInventoryTests(unittest.TestCase):
                         self.assertIn("[perms=0755] bin/tabrm=sbin/tabrm",
                                       (vm / "local/snippets/system_files.custom").read_text().splitlines())
                     else:
-                        self.assertIn("tabrm", run.stderr)
+                        self.assertIn(record.split()[1], run.stderr)

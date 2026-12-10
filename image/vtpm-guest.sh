@@ -42,9 +42,12 @@ attest)
     ;;
 esac
 
-# Start and measure with the existing boot-owned measurer, not an extra probe.
+# Provision only starts the TPM: an empty manifest leaves PCRs untouched for the
+# attest boot, which shares the stage-0 backend. No extra probe is executed.
 devc-tpm -a 0x21000000 -i tis
-signet-measure -S -T "$TPM2TOOLS_TCTI" -l "$OUT/eventlog" /proc/boot/vtpm-measure.list
+manifest=/dev/null
+if [ "$action" = attest ]; then manifest=/proc/boot/vtpm-measure.list; fi
+signet-measure -S -T "$TPM2TOOLS_TCTI" -l "$OUT/eventlog" "$manifest"
 case "$action" in
 provision)
     tpm2_createek -c ek.ctx -G rsa -u ek.pub >/dev/null
