@@ -56,7 +56,10 @@ require_measured() {
         /^!/ { sub(/^!/, ""); gsub(/[[:space:]]/, " "); if ($1 == path) excluded=1; next }
         /^#/ { next }
         { gsub(/[[:space:]]/, " ") }
-        $2 == path { records++; if (NF == 2 && $1 == pcr) matching++ }
+        $2 == path {
+            records++
+            if (NF == 2 && $1 ~ /^[0-9]+$/ && $1 >= 8 && $1 <= 15 && $1 != 11 && $1 == pcr) matching++
+        }
         END { exit !(records == 1 && matching == 1 && !excluded) }
     ' "$VM/local/signet-measure.list" || {
         echo "$2 is not in image/etc/signet/measure.list as one non-excluded PCR $1 entry" >&2

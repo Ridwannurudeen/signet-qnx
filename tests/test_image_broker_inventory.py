@@ -8,6 +8,14 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 BROKER = "9 /system/bin/tabrm"
+PCR_TOKENS = (
+    ("9", True), ("09", True), ("0" * 256 + "9", True),
+    ("9.0", False), ("9e0", False), ("+9", False), ("-9", False),
+    ("", False), ("7", False), ("11", False), ("16", False),
+    ("4294967305", False), ("-4294967287", False),
+    ("18446744073709551625", False), ("9" * 256, False),
+    ("0x9", False), ("9x", False),
+)
 
 
 class BrokerInventoryTests(unittest.TestCase):
@@ -44,6 +52,12 @@ class BrokerInventoryTests(unittest.TestCase):
                 ("whitespace exclusion", BROKER + "\n!\v/system/bin/tabrm\f\r", False),
             ]
             cases = [(name, BROKER, row, good) for name, row, good in cases]
+            cases.extend(("PCR token " + token, BROKER, token + " /system/bin/tabrm", good)
+                         for token, good in PCR_TOKENS)
+            cases.extend(("configuration PCR " + token, "10 /system/etc/tabrm.cfg",
+                          token + " /system/etc/tabrm.cfg", good)
+                         for token, good in (("10", True), ("010", True), ("10.0", False),
+                                             ("10e0", False), ("+10", False)))
             for path, pcr in (
                 ("lib/libtss2-mu.so.1", 9),
                 ("lib/libtss2-sys.so.1", 9),
@@ -66,11 +80,11 @@ class BrokerInventoryTests(unittest.TestCase):
                     ("duplicated", record + "\n" + record),
                 ):
                     cases.append((path + " " + name, record, row, False))
-            for name, record, row, good in cases:
+            for index, (name, record, row, good) in enumerate(cases):
                 with self.subTest(name=name):
                     manifest.write_bytes(base.replace(record + "\n", row + "\n").encode())
                     called.unlink(missing_ok=True)
-                    vm = work / ("vm-" + name.replace(" ", "-").replace("/", "-"))
+                    vm = work / f"vm-{index}"
                     env = dict(os.environ, PATH=str(fake) + ":" + os.environ["PATH"],
                                QNX_SDP=str(sdp), SIGNET_VM=str(vm), SIGNET_ARCH="x86_64",
                                SIGNET_BOOT_MODE="uefi", SIGNET_SECPOL="secure", TEST_PACKAGED=str(called))

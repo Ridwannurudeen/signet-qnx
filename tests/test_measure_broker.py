@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+from test_image_broker_inventory import PCR_TOKENS
+
 REPO = pathlib.Path(__file__).resolve().parents[1]
 MEASURE = r"""
 #include <assert.h>
@@ -448,8 +450,9 @@ int main(int argc, char **argv) {
                                     capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.split(), ["0", "0", "0"])
-            for pcr, accepted in ((8, True), (10, True), (15, True), (7, False),
-                                  (11, False), (16, False)):
+            for pcr, accepted in (*PCR_TOKENS, (8, True), (10, True), (15, True),
+                                  ("010", True), ("10.0", False), ("10e0", False),
+                                  ("+10", False), (7, False), (11, False), (16, False)):
                 with self.subTest(pcr=pcr):
                     (root / "list").write_text(f"{pcr} {target}\n")
                     result = subprocess.run([str(binary), str(root / "list")],

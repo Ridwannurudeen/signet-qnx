@@ -232,7 +232,17 @@ static int measure_manifest(const char *manifest) {
             err = -1;
             break;
         }
-        if (sscanf(line, "%u %1023s %c", &pcr, path, &extra) != 2) {
+        const char *token = line + strspn(line, " \t\r\n\v\f");
+        size_t digits = strspn(token, "0123456789");
+        if (digits == 0 || strchr(" \t\r\n\v\f", token[digits]) == NULL) {
+            fprintf(stderr, "signet-measure: %s: malformed line: %s", manifest, line);
+            err = -1;
+            break;
+        }
+        errno = 0;
+        unsigned long value = strtoul(token, NULL, 10);
+        if (errno == ERANGE || value > UINT_MAX ||
+            sscanf(line, "%u %1023s %c", &pcr, path, &extra) != 2) {
             fprintf(stderr, "signet-measure: %s: malformed line: %s", manifest, line);
             err = -1;
             break;
