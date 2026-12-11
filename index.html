@@ -190,7 +190,7 @@ h1 {
 .n-title { font: 400 17px var(--serif); fill: var(--ink); }
 .n-title.code { font: 500 15px var(--mono); }
 .n-detail { font: 400 13px var(--serif); fill: var(--ink-muted); }
-.n-tag { font: 500 10px var(--mono); letter-spacing: 0.08em; fill: var(--ink-muted); }
+.n-tag { font: 500 11px var(--mono); letter-spacing: 0.08em; fill: var(--ink-muted); }
 .e-label { font: italic 400 12.5px var(--serif); fill: var(--ink-muted); }
 .b-label { font: 500 10px var(--mono); letter-spacing: 0.08em; fill: var(--seal); }
 .spine { stroke: var(--rule-strong); stroke-width: 1.5; fill: none; }
@@ -370,7 +370,6 @@ pre .label {
   margin: 0;
   padding: 0;
   max-width: 52rem;
-  counter-reset: scope;
 }
 .scope li {
   display: grid;
@@ -620,7 +619,7 @@ done</pre>
       <ul class="scope">
         <li><b>aarch64</b><span>The Hypervisor path is verified on aarch64. The x86_64 Hypervisor path builds and has not been run.</span></li>
         <li><b>Software TPM</b><span>The TPMs are software TPMs. The driver speaks the same MMIO protocol a discrete TPM uses; no hardware TPM was part of this build.</span></li>
-        <li><b>Restart per boot</b><span><code>vtpmd</code> is restarted before each guest boot, which gives each boot a powered-on TPM, as a reset would on hardware.</span></li>
+        <li><b>Restart per boot</b><span><code>vtpmd</code> is restarted before each guest boot. A guest reset does not reach the daemon, so the restart gives each boot a powered-on TPM.</span></li>
         <li><b>Recorded runs</b><span>The bundles are recorded-local and unsigned, and the attestation keys are each run's own.</span></li>
       </ul>
     </div>
@@ -629,12 +628,12 @@ done</pre>
   <section aria-labelledby="more-h">
     <div class="wrap">
       <h2 id="more-h">Go further</h2>
-      <p class="intro">The source, the release, a step-by-step codelab and the film.</p>
+      <p class="intro">The source, the releases, a step-by-step codelab and the film.</p>
       <ul class="links">
         <li><a href="https://github.com/Ridwannurudeen/signet-qnx"><span class="t">Repository</span><span class="d">Driver, virtual device, daemon, verifier and every bundle.</span><span class="p">Ridwannurudeen/signet-qnx</span></a></li>
-        <li><a href="https://github.com/Ridwannurudeen/signet-qnx/releases"><span class="t">Releases</span><span class="d">Release notes and attached evidence archives.</span><span class="p">/releases</span></a></li>
+        <li><a href="https://github.com/Ridwannurudeen/signet-qnx/releases"><span class="t">Releases</span><span class="d">Tagged releases of Signet.</span><span class="p">/releases</span></a></li>
         <li><a href="https://github.com/Ridwannurudeen/signet-qnx/blob/master/markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md"><span class="t">Codelab</span><span class="d">Give a QNX Hypervisor 8.0 guest a virtual TPM: write a <code>qvm</code> virtual device.</span><span class="p">markdown/signet-hypervisor-vtpm-vdev/</span></a></li>
-        <li><a href="https://github.com/Ridwannurudeen/signet-qnx#readme"><span class="t">Film</span><span class="d">The demonstration film is linked from the README.</span><span class="p">README.md</span></a></li>
+        <li><a href="https://github.com/Ridwannurudeen/signet-qnx#readme"><span class="t">Film</span><span class="d">The demonstration film will be linked from the README once it is published.</span><span class="p">README.md</span></a></li>
       </ul>
     </div>
   </section>
@@ -665,13 +664,14 @@ done</pre>
   if (!button || !navigator.clipboard) return;
   button.hidden = false;
   button.addEventListener('click', function () {
-    var text = document.getElementById(button.dataset.target).textContent;
-    navigator.clipboard.writeText(text).then(function () {
+    var pre = document.getElementById(button.dataset.target);
+    navigator.clipboard.writeText(pre.textContent).then(function () {
       button.textContent = 'Copied';
       status.textContent = 'Command copied to the clipboard.';
     }, function () {
-      button.textContent = 'Select';
-      status.textContent = 'Copy was blocked. Select the command and copy it by hand.';
+      getSelection().selectAllChildren(pre);
+      button.textContent = 'Selected';
+      status.textContent = 'Copy was blocked. The command is selected; copy it by hand.';
     });
     setTimeout(function () { button.textContent = 'Copy'; status.textContent = ''; }, 2000);
   });
