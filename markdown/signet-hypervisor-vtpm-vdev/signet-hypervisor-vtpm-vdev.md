@@ -5,14 +5,15 @@ categories: Security, Virtualization
 tags: intermediate
 platforms: QEMU
 authors: Ridwan Nurudeen
-published:
+published: 2026-12-11
 featured: false
-status: draft
+status: published
 feedback_link: https://github.com/qnx/codelabs/issues
 
 # Give a QNX Hypervisor 8.0 guest a virtual TPM: write a qvm virtual device (vdev)
 
 ## Overview
+Duration: 2:00
 
 A guest can use a TPM without owning a physical device. In this lab, you will
 work through Signet's `qvm` virtual device, build it, and connect a guest's TPM
@@ -33,6 +34,7 @@ Linux / QEMU virt
 The outer emulated TPM seals the daemon's stored state; the guest never sees it.
 
 ## Set up the lab
+Duration: 15:00
 
 For this walkthrough, use Signet commit `d76cb3f8eed836f6511611b184b5c7db66f77edf`
 and run commands from its repository root. It implements the guest startup shown below;
@@ -80,6 +82,7 @@ If the directory check fails or port 2244 is taken, choose new values.
 `SIGNET_SWTPM` overrides the software TPM at `~/signet-tools/prefix/bin/swtpm`.
 
 ## Register a virtual device
+Duration: 10:00
 
 Start with `vdev/vdev-tpm-tis/plugin.c`. Its constructor registers a factory;
 the module `vdev-tpm-tis.so` is `vdev tpm-tis` in the config. The fields:
@@ -112,6 +115,7 @@ It uses only the public `<qvm/guest.h>`, `<qvm/log.h>` and `<qvm/vdev-core.h>`
 interfaces.
 
 ## Give the guest a TIS register page
+Duration: 10:00
 
 The guest sees one aligned 4 KiB MMIO page at `0x21000000`.
 `access_register()` checks widths and boundaries, locks `vdev->v_mtx`, and
@@ -139,6 +143,7 @@ first. The guest polls STS, then drains the response FIFO, and `tis_read_done()`
 advances the response only after the guest operand write succeeds.
 
 ## Keep socket work out of MMIO
+Duration: 10:00
 
 Do not wait for the daemon while holding the MMIO mutex. In `tis-worker.c`,
 `tis_worker_notify()` wakes a dedicated thread. It copies a complete command under
@@ -160,6 +165,7 @@ failures and oversized replies become TPM failure responses; an uncertain
 command is never resent.
 
 ## Cross-compile the module and daemon
+Duration: 30:00
 
 Build the module, run its native checks, then build the in-host daemon:
 
@@ -205,6 +211,7 @@ predicts PCRs 8, 9 and 10 from the selected files; event log format 2 binds each
 path into its measurement.
 
 ## Connect the guest to vtpmd
+Duration: 10:00
 
 `host/demo-vtpm.sh` writes and transfers this configuration as `/data/guest.conf`:
 
@@ -246,6 +253,7 @@ The device cannot tell `vtpmd` that a guest has reset, so the runner restarts th
 daemon before each quote boot; each boot then starts from a powered-on TPM.
 
 ## Boot and check a PCR read and quote
+Duration: 25:00
 
 Run the prepared images with the in-host backend selected:
 
@@ -333,6 +341,7 @@ It prints the measured PCRs 8, 9 and 10, then `verdict: PASS, quote signature va
 4 measurements replay, 3 PCRs match the release reference`.
 
 ## What you built, and where to go next
+Duration: 3:00
 
 You connected a `qvm` factory, a TIS register state machine, an asynchronous
 worker and a Unix-socket daemon; the guest then supplied a verifiable quote.

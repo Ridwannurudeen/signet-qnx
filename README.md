@@ -1,14 +1,133 @@
-# Signet: a TPM 2.0 for QNX 8.0 and for QNX Hypervisor guests
+# Signet: a virtual TPM for QNX Hypervisor guests
 
-**Signet gives QNX 8.0, and QNX Hypervisor guests, a TPM it can prove its boot with. The aarch64 vTPM path (one guest, the host chain and two concurrent guests) was run live on QEMU with a software TPM, and its offline bundles verified. x86_64 Hypervisor is not yet verified.**
+**Every QNX Hypervisor guest gets its own TPM 2.0, and its quote is chained to the host's own measured boot.**
+Under it, the same driver gives bare QNX 8.0 a `/dev/tpm0`, with a measured boot, a remote
+quote and a key that unseals only on the release it was built for.
 
-Signet is a TPM 2.0 driver for QNX 8.0, written as a resource manager, with a measured boot
-around it. The boot image, the code and the configuration are measured into PCRs, a remote
-verifier checks a quoted measurement, and a key sealed to those PCRs unseals when the
-measurement still matches the one the release was built with.
+It is an entry in the QNX Global Hackathon 2026, Low-level Software category: a device driver
+built as a resource manager, and a Hypervisor virtual device.
 
-It is an entry in the QNX Global Hackathon 2026, Low-level Software category. Everything
-runs in QEMU, with a software TPM 2.0 (swtpm) and no TPM hardware.
+## What ran
+
+All on QEMU with a software TPM, at commit `70ff94e`. Each run left an evidence bundle, and all
+five are committed under [`evidence/`](evidence/):
+
+| Bundle | What it shows |
+|---|---|
+| [`vtpm`](evidence/vtpm/) | A QNX guest runs Signet's driver through Signet's `qvm` TPM device, backed by `vtpmd` in the QNX host. Its genuine and restored boots verify, its tampered boot is rejected on PCR 9, and five state-integrity checks pass |
+| [`host-chain`](evidence/host-chain/) | The host measures its own Hypervisor stack into its own TPM, and its quote binds the guest quote of the same run. A second host quote, taken after one host file was changed, shows that file and only that file moved PCR 8. In that run the guest's sealed state refused to open on the changed host and opened again once the file was restored |
+| [`two-guest`](evidence/two-guest/) | Two guests, each with its own `vtpmd`, attestation key, nonce and reference |
+| [`baseline`](evidence/baseline/) | Bare QNX 8.0: PCRs 8, 9 and 10, a verified quote, and a gate that refuses to unseal the key after one changed byte |
+| [`firmware-root`](evidence/firmware-root/) | Firmware measures the release EFI application, kernel and complete IFS, into PCR 4 before QNX starts |
+
+The guests are QNX 8.0 guests running Signet's own driver. The CI workflow verifies all five
+bundles and cross-checks every quote in them with the stock `tpm2_checkquote`, a tool Signet
+did not write. The suite passed 840 tests, with 4 skipped,
+in CI at `70ff94e`.
+
+## The chain
+
+```mermaid
+flowchart TB
+    subgraph host["QNX Hypervisor host"]
+        boot["Host measured boot: signet-measure extends host PCRs 8, 9, 10 with the device, vtpmd, libtpms and the guest image"]
+        htpm["Host TPM (software TPM in this demonstration)"]
+        vtpmd["vtpmd: libtpms per guest, state sealed to the host PCRs"]
+        vdev["qvm virtual device: vdev tpm-tis, one TIS register page"]
+        hquote["Host quote over the host PCRs, bound to the guest quote"]
+    end
+    subgraph guest["QNX guest"]
+        drv["devc-tpm driver and device TCTI: /dev/tpm0"]
+        gquote["Guest quote over PCRs 8, 9, 10 and a verifier's nonce"]
+    end
+    verifier["Offline verifier: host/verify_evidence.py, plus stock tpm2_checkquote"]
+    boot --> htpm
+    htpm -->|"unseals the state key only on the measured host"| vtpmd
+    vtpmd <-->|"Unix socket, mode 0600"| vdev
+    vdev <-->|"MMIO"| drv
+    drv --> gquote
+    gquote --> hquote
+    htpm --> hquote
+    hquote --> verifier
+    gquote --> verifier
+```
+
+## Verify in one minute, without QNX
+
+From a clone, with Python 3 and either Python's `cryptography` package or OpenSSL:
+
+```bash
+for d in evidence/*/; do python3 host/verify_evidence.py verify "$d/bundle" --source "$PWD" $(head -n 1 "$d/pins.txt"); done
+```
+
+Each bundle prints `PASS`. No QNX, TPM, VM, SSH or network port is needed. The opening line of
+each `pins.txt` holds that bundle's pins: the source commit, the profile, and the hashes of the
+attestation key and the release reference.
+
+## Scope
+
+- The Hypervisor path is verified on aarch64. The x86_64 Hypervisor path builds and has not
+  been run.
+- The TPMs are software TPMs. The driver speaks the same MMIO protocol a discrete TPM uses, on
+  both interfaces; no hardware TPM was part of this build.
+- `vtpmd` is restarted before each guest boot. The device's socket carries TPM command frames
+  only, so a guest reset does not reach the daemon; the restart gives each boot a powered-on
+  TPM, as a reset would on hardware. A guest that rebooted without it would keep its
+  PCR values.
+
+The remaining limits are listed under [Limits](#limits).
+
+## For judges
+
+| Criterion | Where to look |
+|---|---|
+| Technological Implementation | A `qvm` virtual device (`vdev/vdev-tpm-tis/`), a libtpms daemon in the QNX host with sealed, rollback-protected state (`vtpmd/`), a driver with TIS and CRB interfaces (`src/devc-tpm/`), and an offline verifier for five evidence profiles (`host/verify_evidence.py`). Five committed bundles, checked in CI |
+| Design | One command verifies every bundle without QNX ([above](#verify-in-one-minute-without-qnx)). The [chain](#the-chain) is one picture. The evidence inspector (`host/inspect.html`) draws a verifier report |
+| Potential Impact | Each guest on a consolidated board gets its own identity and its own proof, chained to the host. See [Impact](#impact) |
+| Innovation & AI Creativity | A TPM device for QNX Hypervisor guests, built on the Hypervisor's virtual-device interface, with each guest's quote bound to the host's own measured boot |
+
+Each claim below has a demonstration to run on a VM and one offline check over its committed
+bundle. The check is the same command in every row, run from a clone:
+
+```bash
+python3 host/verify_evidence.py verify evidence/<name>/bundle --source "$PWD" $(head -n 1 evidence/<name>/pins.txt)
+```
+
+| Claim | Run it on a VM | `<name>` |
+|---|---|---|
+| A QNX Hypervisor guest runs Signet's driver through Signet's `qvm` TPM device, backed by `vtpmd` running in the QNX host, with state sealed to the host TPM. | `SIGNET_STAGE2=1 bash host/demo-vtpm.sh` | `vtpm` |
+| The QNX host measures its own boot into its TPM, and that host quote is bound to the guest quote of the same run; the guest state refuses to open on a changed host. | `SIGNET_STAGE2=1 SIGNET_HOST_CHAIN=1 bash host/demo-vtpm.sh` | `host-chain` |
+| Two Hypervisor guests each attest under their own attestation key, nonce and reference. | `SIGNET_STAGE2=1 SIGNET_TWO_GUEST=1 bash host/demo-vtpm.sh` | `two-guest` |
+| Signet's TPM resource manager and device TCTI measure selected files into PCRs 8/9/10; a host verifier replays the log, checks the signed quote over a nonce, and rejects a changed PCR 9 so the gate refuses to unseal the key. | `bash host/demo.sh all` | `baseline` |
+| On the configured UEFI path, firmware measures the release EFI application (kernel and complete IFS) into PCR 4 before QNX starts; the host predicts PCR 4. A flipped kernel byte moves PCR 4 while PCRs 8-10 stay unchanged, the verifier rejects and the gate stays shut; restoring the byte recovers. | `bash host/demo.sh firmware-root` | `firmware-root` |
+
+The second line of each `pins.txt` records the SHA-256 of
+`git -c tar.umask=0002 archive --format=tar <commit>`, which anyone can recompute from the
+repository; the explicit `tar.umask=0002` makes the digest independent of a reader's
+`tar.umask` setting.
+
+What the virtual-TPM bundles show is internal consistency: each quote verifies under the
+attestation key the guest created in that run, over a nonce generated on the host for that
+capture and built into the guest image, and its PCRs equal the host's prediction from the built
+image. That the run took place rests on the maintainers' recorded run. The two-guest bundle
+holds each guest's verified quote; that the guests ran at the same time is shown by the live
+log of `host/vtpm-two-guest.sh`, not by the bundle ([evidence guide](docs/EVIDENCE.md#profile-checks)).
+
+`host/demo-vtpm.sh` exits 2 unless it is given an allocated VM directory, its SSH port and an evidence
+directory, all set before the command:
+
+```bash
+export SIGNET_VM=/absolute/path/to/an/unused/vm-directory SIGNET_PORT=2230 SIGNET_WORK=/absolute/path/to/evidence
+```
+
+The demo boots prebuilt ARM Hypervisor images; [docs/VTPM.md](docs/VTPM.md) lists the build steps and the `SIGNET_STAGE2` options.
+
+The live firmware demo predicts PCR 4 from a locally held release image. The offline judge
+instead uses PCR 4 from the independently pinned release reference; it checks signatures,
+recorded nonces and PCR replay without QNX, the image or its digest. It does not independently
+reconstruct the image. An SDP owner can privately rebuild and compare the Authenticode digest
+using the [evidence guide](docs/EVIDENCE.md#trust-and-prerequisites); no third-party reproduction
+is claimed.
 
 ## The Hypervisor TPM
 
@@ -24,29 +143,20 @@ A QNX Hypervisor guest sees a TPM through a virtual device, and Signet supplies 
 - The guest side is the same stack as a single-board QNX system: `devc-tpm`, the device
   TCTI, `signet-measure`, quoting and the gate. The host side is `host/signet-verify`.
 
-What was demonstrated live on aarch64 (QEMU, software TPM, one run of the pinned commit): a
-Hypervisor guest ran the Signet driver through the `qvm` device against the in-host `vtpmd`
-backend, and the host verified path-bound (v2) event log quotes from it ([bundle format and
-pins](docs/EVIDENCE.md)). The genuine and restored phases passed, the tampered phase was
-rejected, and the five state-integrity checks passed. The host chain also ran: the daemon's
-state is sealed to the host's own measured boot, the host quote binds the guest quote, and a
-host with a changed backend file could not unseal the state until the file was restored.
-Two guests ran at once, each under its own `vtpmd`, key, nonce and reference. The offline
-bundles for all three verified. They are recorded-local and unsigned, the attestation keys
-are the run's own, and `vtpmd` is restarted before each guest boot (see Honest scope). The
-build and demo path is `image/build-vtpm-images.sh`, `host/demo-vtpm.sh` and
-`host/verify_evidence.py`. x86_64 Hypervisor runtime and a physical TPM are unverified.
+The build and demo path is `image/build-vtpm-images.sh`, `host/demo-vtpm.sh` and
+`host/verify_evidence.py`. The bundles are recorded-local and unsigned, and the attestation keys
+are the run's own (see [Limits](#limits)).
 
 See also: [evidence inspector (loads a report JSON)](host/inspect.html); the JSON shape is in
 [docs/EVIDENCE.md](docs/EVIDENCE.md#report-json-for-the-evidence-inspector).
 
 ## What Signet adds
 
-The SDP we were given ships the TCG software stack (`libtss2-esys`, `libtss2-sys`,
-`libtss2-mu`, `libtss2-tctildr`), the `tabrm` access broker and `tpm2-tools`. In the images
-we built with that stock stack, `tpm2-tools` and `tabrm` had no TCTI that reached the
-`/dev/tpm0` device that Signet's driver creates. Signet supplies that TCTI and the pieces
-around it, and leaves everything above the TCTI to the SDP's own libraries and tools:
+The SDP ships the TCG software stack (`libtss2-esys`, `libtss2-sys`, `libtss2-mu`,
+`libtss2-tctildr`), the `tabrm` access broker and `tpm2-tools`. Signet adds the driver that
+creates `/dev/tpm0`, the device TCTI that connects that stack to it, the Hypervisor device and
+daemon, and the measured boot around them. Everything above the TCTI is the SDP's own libraries
+and tools:
 
 | Piece | Location | What it is |
 |---|---|---|
@@ -90,7 +200,7 @@ has when they install the SDP.
 
 Real-time services are not part of what Signet claims on this branch.
 
-## How the pieces fit
+## How the pieces fit on one board
 
 ```
         QEMU guest (QNX 8.0, x86_64)                     host
@@ -166,17 +276,17 @@ same firmware-root workflow through the ARM EFI wrapper.
 
 Requirements, image build, the demo and troubleshooting: `docs/BUILD.md`.
 The step-by-step tutorial: `docs/codelab.md`. Two codelabs in the QNX Codelabs format:
-[TPM measured boot on QNX](markdown/signet-tpm-measured-boot/signet-tpm-measured-boot.md) and
-[a virtual TPM device for QNX Hypervisor guests](markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md).
+[a virtual TPM device for QNX Hypervisor guests](markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md) and
+[TPM measured boot on QNX](markdown/signet-tpm-measured-boot/signet-tpm-measured-boot.md).
 
-## Verify an evidence bundle without QNX
+## How the evidence check works
 
 `host/verify_evidence.py` captures exported local files, packages them, and independently
 checks a bundle with no QNX, TPM, VM, SSH or listening port. Five profiles are supported:
 `signet-baseline-pcr8-10-v1` (SHA-256 PCRs 8/9/10), `signet-firmware-root-v1` (PCRs 4/8/9/10),
 `signet-vtpm-stage2-v1` (three guest phases and the five state-integrity checks through the
 `qvm` virtual TPM device), `signet-vtpm-host-chain-v1` (the outer host's own quote bound to the
-guest quote) and `signet-vtpm-two-guest-v1` (two concurrent guests). Supply the expected
+guest quote) and `signet-vtpm-two-guest-v1` (two guests). Supply the expected
 profile, the source commit, the public-AK file hash and the release-reference hash
 independently of the bundle; the gate profiles also take the sealed-key fingerprint. Published
 firmware evidence checks PCR 4 against the pinned release reference. Neither the release EFI
@@ -188,7 +298,8 @@ transcripts or the controller fingerprint relative to those external pins. In a 
 other event-log paths are labels outside the signed digest; in a v2 bundle every path is
 hashed into its extended digest and so is covered by the signed quote. Gate lines are unauthenticated observations, and a bundle
 re-forged under a new key passes against pins taken from that bundle, so the pins must come
-from the maintainers' published `pins.txt`, not from the bundle. [Capture instructions and format](docs/EVIDENCE.md)
+from the maintainers' published `pins.txt`, the one committed beside each bundle, not from the
+bundle. [Capture instructions and format](docs/EVIDENCE.md)
 name the exact commands and pins; `host/capture-evidence.sh` produces each bundle on a VM.
 
 Gate logs are recorded local evidence generated from the operator's serial log, not remote
@@ -196,51 +307,7 @@ attestation proof: gate observations are unauthenticated, synthetic test bundles
 synthetic, and manifest hashes establish integrity relative to that manifest — they do
 not authenticate a bundle.
 
-## For judges
-
-Each claim below is demonstrated by the demo named in its row. Its offline check is
-`host/verify_evidence.py`. **Bundles pending:** each bundle and its `pins.txt` are published
-with the release tag; until then no bundle exists, and each row gives the command that will
-verify it. The opening line of `pins.txt` holds that row's pin arguments, so from a clone at the
-pinned commit this runs the same check:
-
-```bash
-python3 host/verify_evidence.py verify <bundle> --source "$PWD" $(head -n 1 pins.txt)
-```
-
-The second line of `pins.txt` records the SHA-256 of
-`git -c tar.umask=0002 archive --format=tar <commit>`, which anyone can recompute from the
-public repository; the explicit `tar.umask=0002` makes the digest independent of a reader's
-`tar.umask` setting. x86_64 Hypervisor runtime and a physical TPM remain **unverified**.
-
-| Claim | Prove it on the guest | Verify the published bundle with |
-|---|---|---|
-| Signet's TPM resource manager and device TCTI measure selected files into PCRs 8/9/10; a host verifier replays the log, checks the signed quote over a fresh nonce, and rejects a changed PCR 9 so the gate refuses to unseal the key. | `bash host/demo.sh all` | `python3 host/verify_evidence.py verify <baseline-bundle> --profile signet-baseline-pcr8-10-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF" --key-fingerprint "$KEY"` |
-| On the configured UEFI path, firmware measures the release EFI application (kernel and complete IFS) into PCR 4 before QNX starts; the host predicts PCR 4. A flipped kernel byte moves PCR 4 while PCRs 8-10 stay unchanged, the verifier rejects and the gate stays shut; restoring the byte recovers. | `bash host/demo.sh firmware-root` | `python3 host/verify_evidence.py verify <firmware-bundle> --profile signet-firmware-root-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF" --key-fingerprint "$KEY"` |
-| A QNX Hypervisor guest runs Signet's driver through our `qvm` TPM device, backed by `vtpmd` running in the QNX host, with state sealed to the host TPM. | `SIGNET_STAGE2=1 bash host/demo-vtpm.sh` (with the variables below) | `python3 host/verify_evidence.py verify <vtpm-bundle> --profile signet-vtpm-stage2-v1 --source "$PWD" --commit "$SIGNET_SOURCE_COMMIT" --ak-sha256 "$AK" --reference-sha256 "$REF"` (an internal-consistency check, not an independent check of the run) |
-| The outer QNX host measures its own boot into its TPM, and that host quote is bound to the guest quote of the same run; the guest state refuses to open on a tampered host. | `SIGNET_STAGE2=1 SIGNET_HOST_CHAIN=1 bash host/demo-vtpm.sh` (with the variables below) | `bash host/verify-host-chain.sh "$PWD" <commit> <work-dir>` writes `<work-dir>/host-chain/pins.txt`; then `python3 host/verify_evidence.py verify <host-chain-bundle> --source "$PWD" $(head -n 1 <work-dir>/host-chain/pins.txt)` |
-| Two concurrent Hypervisor guests each attest under their own attestation key, nonce and reference. | `SIGNET_STAGE2=1 SIGNET_TWO_GUEST=1 bash host/demo-vtpm.sh` (with the variables below) | `bash host/verify-two-guest.sh "$PWD" <commit> <work-dir>` writes `<work-dir>/l3/pins.txt`; then `python3 host/verify_evidence.py verify <two-guest-bundle> --source "$PWD" $(head -n 1 <work-dir>/l3/pins.txt)` |
-
-`host/demo-vtpm.sh` exits 2 unless it is given an allocated VM directory, its SSH port and an evidence
-directory, all set before the command:
-
-```bash
-export SIGNET_VM=/absolute/path/to/an/unused/vm-directory SIGNET_PORT=2230 SIGNET_WORK=/absolute/path/to/evidence
-```
-
-The ARM Hypervisor images the demo boots are built first; [docs/VTPM.md](docs/VTPM.md) lists the build steps and the `SIGNET_STAGE2` options.
-
-The live firmware demo predicts PCR 4 from a locally held release image. The offline judge
-instead uses PCR 4 from the independently pinned release reference; it checks signatures,
-recorded nonces and PCR replay without QNX, the image or its digest. It does not independently
-reconstruct the image. An SDP owner can privately rebuild and compare the Authenticode digest
-using the [evidence guide](docs/EVIDENCE.md#trust-and-prerequisites); no third-party reproduction
-is claimed. The vTPM bundle shows internal consistency: the quote verifies under the attestation key the
-guest created in that run, over a nonce generated on the host for that capture and built into
-the guest image, and its PCRs equal the host's prediction from the built image. That the run
-took place rests on the maintainers' recorded run.
-
-## Honest scope
+## Limits
 
 - The UEFI chain has a virtual root: firmware and the TPM are software controlled by the
   host. It provides no hardware root or protection against a hostile host or firmware.
@@ -283,24 +350,28 @@ took place rests on the maintainers' recorded run.
 - The `vtpmd --host-pcr-policy` unseal uses a salted, parameter-encrypted policy session. It is
   tested for behaviour against swtpm (unseal succeeds, and is refused after a host PCR
   extend), not on the wire: no test inspects the host TPM transport bytes.
-- The `vdev-tpm-tis` device cannot signal a guest reset to `vtpmd`, so the trial restarts
-  `vtpmd` before each guest boot.
-- swtpm is a software TPM. The driver talks the same MMIO protocol a discrete TPM uses, on
-  both interfaces, but no hardware TPM was part of this build.
+- The evidence bundles are recorded-local and unsigned, and the attestation keys are the run's
+  own. The two-guest run does not apply the host PCR policy.
 - aarch64 runs measured boot, quoting and the gate over PCRs 8,9,10 using QEMU's direct
   kernel loader by default. Its opt-in UEFI wrapper requires the configured EL1 QEMU
   profile and adds firmware PCR 4; see `docs/BUILD.md` for the firmware and boot settings.
 - We publish no timing or evaluation of QNX software. The host suite is
-  `python -m pytest tests/`, run in a clean clone on Ubuntu 24.04 under WSL with the QNX SDP
-  environment sourced. Without the SDP environment some tests skip, and the count differs by
-  commit and host, so none is quoted here. QEMU is not real-time evidence.
+  `python -m pytest tests/`; without the QNX SDP environment some tests skip. QEMU is not
+  real-time evidence.
 
 ## Impact
 
-Vehicle platforms put several guests on one board. [ACRN's design notes](https://projectacrn.github.io/latest/developer-guides/hld/hld-security.html)
-describe consolidating multiple VMs on one in-vehicle SoC, with a software TPM for each
-guest. A per-guest TPM backed by the host gives each guest a quote that a verifier can check,
-so an unmodified guest can be told apart from a modified one.
+A vehicle platform puts several guests on one board: a cluster, an infotainment system and
+other domains, consolidated on one system-on-chip under a hypervisor.
+[ACRN's design notes](https://projectacrn.github.io/latest/developer-guides/hld/hld-security.html)
+describe that consolidation, with a software TPM for each guest. Each guest then needs its own
+identity and its own proof of what it booted, and a verifier needs to know that the guest's
+proof came from a host that is itself unmodified. Signet gives each QNX Hypervisor guest that
+identity and that proof, and chains it to the host's own measured boot.
+
+The users are the teams that build consolidated boards on the QNX Hypervisor and the
+back-end services that must decide whether to trust each guest: before an update is installed,
+before a key is released, or when a fleet reports its state.
 
 Regulation and guidance point the same way:
 
@@ -314,8 +385,8 @@ Regulation and guidance point the same way:
 - [NIST SP 800-193](https://csrc.nist.gov/news/2018/nist-releases-sp-800-193) describes
   protecting a platform against unauthorized changes, detecting them, and recovering.
 
-Signet's contribution is narrow: a measured, quotable boot for QNX guests, and a way to
-check a quote without trusting the guest. The per-file diff that `signet-verify` can print on a failure is a diagnostic read from the guest's own event log; it is not attested.
+The per-file diff that `signet-verify` can print on a failure is a diagnostic read from the
+guest's own event log; it is not attested.
 
 ## Prior art
 
@@ -328,6 +399,7 @@ check a quote without trusting the guest. The per-file diff that `signet-verify`
 
 Signet applies the same per-guest model to the QNX Hypervisor, with a `qvm` device and a
 host daemon for QNX.
+
 ## Licence
 
 MIT. See `LICENSE`.

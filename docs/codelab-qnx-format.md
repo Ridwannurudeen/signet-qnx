@@ -11,6 +11,7 @@ tree's scripts by `tests/test_codelab_host_preparation.py` but have not been wal
 full, and its optional firmware section has not been walked. The vdev codelab pins the
 implementation commit for the revised guest startup in its setup section. The earlier
 walkthrough is not evidence that the revised walkthrough was repeated in full.
-Neither has a publication date yet.
+The vdev codelab is marked published, dated 2026-12-11, with a duration on each step. The
+measured-boot codelab is a draft and has no publication date yet.
 The step-by-step lab in [`codelab.md`](codelab.md) remains available as the standalone
 walkthrough.
