@@ -1,0 +1,126 @@
+{
+  "ak_sha256": "be510ebbf8f40d20fc4abfe08adf2adb462ed6d5a2fe759301f83b3c56c51103",
+  "bind_nonce": "935546c67d4cc85546c74f79d9a323ba94743969dcec7b610e6402f47ebc5a07",
+  "evidence_class": "recorded-local",
+  "files": {
+    "bind-ak.pem": {
+      "sha256": "753bbf378dcc47908f05884d589d81cbef8306c961a6474f9929bea873931aad",
+      "size": 451
+    },
+    "bind-quote.msg": {
+      "sha256": "5fdc019d7545e1a19a1c88719e1163c6f723beef7e707a64de08c1e29735ca56",
+      "size": 145
+    },
+    "bind-quote.sig": {
+      "sha256": "017f7e9e1683331506e50e33c7fb32879901901c715e6deea685a0465d68a762",
+      "size": 262
+    },
+    "bind-reference.pcrs": {
+      "sha256": "f1514eb5ed222a22efde27b5a424b46050de274619a552934ea1d875281b4d3c",
+      "size": 96
+    },
+    "genuine/ak.pem": {
+      "sha256": "be510ebbf8f40d20fc4abfe08adf2adb462ed6d5a2fe759301f83b3c56c51103",
+      "size": 451
+    },
+    "genuine/checks.json": {
+      "sha256": "e1fecaa9b5e580d16e7f56cdcc7ea369dd48118727418806c5e91a572c026f8b",
+      "size": 2734
+    },
+    "genuine/eventlog": {
+      "sha256": "6ccc57c5660c096526d1b400c8750e3a9797effe88cb3fd662d7733ddd2ce04e",
+      "size": 535
+    },
+    "genuine/nonce.hex": {
+      "sha256": "570a21ac37e07f252264cf3f926a5250a35e3a3a82719c47da3dfb08f89a3e44",
+      "size": 65
+    },
+    "genuine/pcrs.bin": {
+      "sha256": "79b6b3a4c9cc393b14106d05e3b7ab30c569599e952a01211827d6a16ad65d9c",
+      "size": 96
+    },
+    "genuine/quote.msg": {
+      "sha256": "570cb12c851ff6f64b8f374403a4a40491eb0a35d632c93e652f7bd3c4104fee",
+      "size": 145
+    },
+    "genuine/quote.sig": {
+      "sha256": "4178cbcfc631d39fee0b17eb14399a53a4e1f9bcc3f2cfefbe3febe7312c166d",
+      "size": 262
+    },
+    "genuine/release.pcrs": {
+      "sha256": "79b6b3a4c9cc393b14106d05e3b7ab30c569599e952a01211827d6a16ad65d9c",
+      "size": 96
+    },
+    "tampered/ak.pem": {
+      "sha256": "be510ebbf8f40d20fc4abfe08adf2adb462ed6d5a2fe759301f83b3c56c51103",
+      "size": 451
+    },
+    "tampered/checks.json": {
+      "sha256": "199695ea880bd73a7da18e7c56c5acc8bf7fdd41fecc94fe198a84cb41593d35",
+      "size": 2779
+    },
+    "tampered/eventlog": {
+      "sha256": "48e79db0eca59fba202c2e025df9950b00c469bb0d306bd28a5e74b947e5abfc",
+      "size": 535
+    },
+    "tampered/nonce.hex": {
+      "sha256": "4014c76c90134f9d0352eff6756c9a1b330a14ec6cde9e6e6de0aa4788417078",
+      "size": 65
+    },
+    "tampered/pcrs.bin": {
+      "sha256": "664c29bdf3a2f00cecb78e1fbce29bf99bced98ca3ae0fccba18e572e53bfe07",
+      "size": 96
+    },
+    "tampered/quote.msg": {
+      "sha256": "9d4c315d5ab9957447b8af9d6678fc36e925cf504f8f3621ce1485b970ee1720",
+      "size": 145
+    },
+    "tampered/quote.sig": {
+      "sha256": "9f8d7824fc87a79c04a06c1c44f2b78f3eb446f84c580e84203b0627d85cf4ff",
+      "size": 262
+    },
+    "tampered/release.pcrs": {
+      "sha256": "79b6b3a4c9cc393b14106d05e3b7ab30c569599e952a01211827d6a16ad65d9c",
+      "size": 96
+    }
+  },
+  "guest_ak_name": "000bceaba6a343b5af00cd7e6d1a0976fa8663d70f18dda1a60306409363573cd3a4",
+  "guest_ak_sha256": "753bbf378dcc47908f05884d589d81cbef8306c961a6474f9929bea873931aad",
+  "guest_id": "guest-a",
+  "guest_reference_sha256": "f1514eb5ed222a22efde27b5a424b46050de274619a552934ea1d875281b4d3c",
+  "profile": "signet-vtpm-host-chain-v1",
+  "reference_sha256": "79b6b3a4c9cc393b14106d05e3b7ab30c569599e952a01211827d6a16ad65d9c",
+  "source": {
+    "commit": "70ff94eddc6c026d791983a928f274bc253b3c7c",
+    "host_chain_inventory": [
+      [
+        8,
+        "/data/vdev-tpm-tis.so"
+      ],
+      [
+        8,
+        "/data/vtpmd"
+      ],
+      [
+        8,
+        "/data/libtpms.so.10"
+      ],
+      [
+        9,
+        "/data/devc-tpm"
+      ],
+      [
+        10,
+        "/data/guest.conf"
+      ],
+      [
+        10,
+        "/data/inner-genuine.ifs"
+      ]
+    ],
+    "log_format": 2,
+    "tree": "420458c8702a4271dbb93ffafff7c25a403a07cd",
+    "verifier_sha256": "dbf33023d98e8f2f117b2dbc866400892c86da1691eb75ab9983d14953588ced"
+  },
+  "tampered_bind_nonce": "8ecfcb1881ace0a22190a04148a68a2891cc13d30f542ee7ed55b0167f03f12f"
+}

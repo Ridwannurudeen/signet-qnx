@@ -1,0 +1,98 @@
+{
+  "phase": "genuine",
+  "profile": "signet-vtpm-host-chain-v1",
+  "reference": {
+    "argv": [
+      "reference",
+      "--log-format",
+      "2",
+      "--eventlog",
+      "eventlog",
+      "--pcrs",
+      "pcrs.bin",
+      "-o",
+      "replayed.pcrs"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "replay PCR  8 92a02ad8ce432b4f5ff0d75f9a1423aef631589c55706926e4a9a019bcebe9f2\nreplay PCR  9 61c190579016a1eb53912956d60a421ebddfadd735f2053dbc4b1f86d0e5cc39\nreplay PCR 10 cd448ebd849df78f41eff5ead1d8488ee1c4ae62fe6d6ff0f7450180128f94be\nverdict: PASS, reference for 3 PCRs from 6 measurements\n"
+  },
+  "source": {
+    "commit": "70ff94eddc6c026d791983a928f274bc253b3c7c",
+    "host_chain_inventory": [
+      [
+        8,
+        "/data/vdev-tpm-tis.so"
+      ],
+      [
+        8,
+        "/data/vtpmd"
+      ],
+      [
+        8,
+        "/data/libtpms.so.10"
+      ],
+      [
+        9,
+        "/data/devc-tpm"
+      ],
+      [
+        10,
+        "/data/guest.conf"
+      ],
+      [
+        10,
+        "/data/inner-genuine.ifs"
+      ]
+    ],
+    "log_format": 2,
+    "tree": "420458c8702a4271dbb93ffafff7c25a403a07cd",
+    "verifier_sha256": "dbf33023d98e8f2f117b2dbc866400892c86da1691eb75ab9983d14953588ced"
+  },
+  "verify_local": {
+    "argv": [
+      "verify",
+      "--log-format",
+      "2",
+      "--require-signet-pcrs",
+      "--ak",
+      "ak.pem",
+      "--nonce-file",
+      "nonce.hex",
+      "--quote",
+      "quote.msg",
+      "--sig",
+      "quote.sig",
+      "--eventlog",
+      "eventlog",
+      "--expected",
+      "replayed.pcrs"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "measured PCR  8 92a02ad8ce432b4f5ff0d75f9a1423aef631589c55706926e4a9a019bcebe9f2\nmeasured PCR  9 61c190579016a1eb53912956d60a421ebddfadd735f2053dbc4b1f86d0e5cc39\nmeasured PCR 10 cd448ebd849df78f41eff5ead1d8488ee1c4ae62fe6d6ff0f7450180128f94be\nverdict: PASS, quote signature valid, 6 measurements replay, 3 PCRs match the release reference\n"
+  },
+  "verify_release": {
+    "argv": [
+      "verify",
+      "--log-format",
+      "2",
+      "--require-signet-pcrs",
+      "--ak",
+      "ak.pem",
+      "--nonce-file",
+      "nonce.hex",
+      "--quote",
+      "quote.msg",
+      "--sig",
+      "quote.sig",
+      "--eventlog",
+      "eventlog",
+      "--expected",
+      "release.pcrs"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "measured PCR  8 92a02ad8ce432b4f5ff0d75f9a1423aef631589c55706926e4a9a019bcebe9f2\nmeasured PCR  9 61c190579016a1eb53912956d60a421ebddfadd735f2053dbc4b1f86d0e5cc39\nmeasured PCR 10 cd448ebd849df78f41eff5ead1d8488ee1c4ae62fe6d6ff0f7450180128f94be\nverdict: PASS, quote signature valid, 6 measurements replay, 3 PCRs match the release reference\n"
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "ak_sha256": "8c36d52fdf8e363db078fdb57d1ff2f7b51f84ff4afbfe6ed672a148cdaadbbe",
+  "evidence_class": "recorded-local",
+  "files": {
+    "guest-a/ak.pem": {
+      "sha256": "8c36d52fdf8e363db078fdb57d1ff2f7b51f84ff4afbfe6ed672a148cdaadbbe",
+      "size": 451
+    },
+    "guest-a/checks.json": {
+      "sha256": "c4577389211ce563c4a9f746d5a5d9a70b415b0dbd328902bf729d8ea7ee4340",
+      "size": 2647
+    },
+    "guest-a/eventlog": {
+      "sha256": "b20a8a604a16d6be04266ca86f1204d865d617052f8132e82170b90b112d78e7",
+      "size": 397
+    },
+    "guest-a/nonce.hex": {
+      "sha256": "f2dfb93c07d0ff1d23709f4ed9c8456c3165c54fd0829f02df43ac56d82923bc",
+      "size": 65
+    },
+    "guest-a/pcrs.bin": {
+      "sha256": "f1514eb5ed222a22efde27b5a424b46050de274619a552934ea1d875281b4d3c",
+      "size": 96
+    },
+    "guest-a/quote.msg": {
+      "sha256": "ab77534d5755cf10a99a07f827a08b9662d32347e66dc9dbb23f406ab4ce15dd",
+      "size": 145
+    },
+    "guest-a/quote.sig": {
+      "sha256": "53f93ef4d52ac95e0d0e2bbd27d1112d9af8cd7b7ed22b95983e00a861218a0f",
+      "size": 262
+    },
+    "guest-a/release.pcrs": {
+      "sha256": "f1514eb5ed222a22efde27b5a424b46050de274619a552934ea1d875281b4d3c",
+      "size": 96
+    },
+    "guest-b/ak.pem": {
+      "sha256": "a2c94135987d661a3975128b7f6949c9fdcd1615d7ccb056b708135ee678eda6",
+      "size": 451
+    },
+    "guest-b/checks.json": {
+      "sha256": "1399f1059df87afb89b9ca5503c06c72c0b6823eb7bf187cdb22d27571493c00",
+      "size": 2647
+    },
+    "guest-b/eventlog": {
+      "sha256": "9e9932016d5ac652fae8a4888a56a31a77cad0ecacc5183b45d7408f9c911eca",
+      "size": 397
+    },
+    "guest-b/nonce.hex": {
+      "sha256": "b2d05e90b21d3a6d6edfde7262c173f5bf962e64cb8bcc231f83ebf90b66b58e",
+      "size": 65
+    },
+    "guest-b/pcrs.bin": {
+      "sha256": "229eb21c561be3170dec13e68c168a6b27a089cdb4b9916e7e50fd0aeb942216",
+      "size": 96
+    },
+    "guest-b/quote.msg": {
+      "sha256": "6ae0074c08f4289f3d2d2fcb3d09e447b978aff67be0a393c01d656bf54e79a9",
+      "size": 145
+    },
+    "guest-b/quote.sig": {
+      "sha256": "eb33f50793eca9d2655431186e14bb64e5959b9c0a2cc7f1d0cbe683560d96c3",
+      "size": 262
+    },
+    "guest-b/release.pcrs": {
+      "sha256": "229eb21c561be3170dec13e68c168a6b27a089cdb4b9916e7e50fd0aeb942216",
+      "size": 96
+    }
+  },
+  "guest_b_ak_sha256": "a2c94135987d661a3975128b7f6949c9fdcd1615d7ccb056b708135ee678eda6",
+  "guest_b_reference_sha256": "229eb21c561be3170dec13e68c168a6b27a089cdb4b9916e7e50fd0aeb942216",
+  "profile": "signet-vtpm-two-guest-v1",
+  "reference_sha256": "f1514eb5ed222a22efde27b5a424b46050de274619a552934ea1d875281b4d3c",
+  "source": {
+    "commit": "70ff94eddc6c026d791983a928f274bc253b3c7c",
+    "log_format": 2,
+    "tree": "420458c8702a4271dbb93ffafff7c25a403a07cd",
+    "verifier_sha256": "dbf33023d98e8f2f117b2dbc866400892c86da1691eb75ab9983d14953588ced",
+    "vtpm_inventory": [
+      [
+        8,
+        "/proc/boot/devc-tpm"
+      ],
+      [
+        9,
+        "/proc/boot/libtss2-tcti-device.so.0"
+      ],
+      [
+        9,
+        "/proc/boot/signet-measure"
+      ],
+      [
+        10,
+        "/proc/boot/vtpm-guest.sh"
+      ]
+    ]
+  }
+}
