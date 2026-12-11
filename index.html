@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signet: a virtual TPM for QNX Hypervisor guests</title>
+<meta name="description" content="Every QNX Hypervisor guest gets its own TPM 2.0, and its quote is chained to the host's own measured boot.">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#edeeea">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M10 2h12l8 8v12l-8 8H10l-8-8V10z' fill='%237d1a1d'/%3E%3Cpath d='M11 11h10v10H11z' fill='none' stroke='%23edeeea' stroke-width='2.5'/%3E%3C/svg%3E">
+<style>
+:root {
+  --paper: #edeeea;
+  --paper-raised: #e0e2dc;
+  --ink: #141612;
+  --ink-muted: #4a4d45;
+  --rule: #bcbfb6;
+  --rule-strong: #70746a;
+  --seal: #7d1a1d;
+  --seal-soft: #e9d6d0;
+  --code-bg: #1d1b16;
+  --code-ink: #ece6d8;
+  --code-muted: #b3ab98;
+  --serif: "Iowan Old Style", "Charter", "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --measure: 66ch;
+  --pad: clamp(1.25rem, 4vw, 3rem);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.58 var(--serif);
+  font-variant-numeric: tabular-nums;
+}
+
+::selection { background: var(--seal); color: var(--paper); }
+
+a {
+  color: var(--seal);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+a:hover { text-decoration-thickness: 2px; }
+
+:focus-visible {
+  outline: 2px solid var(--seal);
+  outline-offset: 3px;
+}
+
+code, pre, .mono { font-family: var(--mono); }
+code { font-size: 0.88em; }
+
+.wrap {
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 0 var(--pad);
+}
+
+.skip {
+  position: absolute;
+  left: -999px;
+  top: 0;
+  background: var(--ink);
+  color: var(--paper);
+  padding: 0.5rem 0.75rem;
+}
+.skip:focus { left: 0.5rem; top: 0.5rem; }
+
+/* Masthead */
+.masthead {
+  border-bottom: 1px solid var(--rule);
+}
+.masthead .wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding-top: 1rem;
+  padding-bottom: 1rem;
+}
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 1.25rem;
+  letter-spacing: -0.01em;
+}
+.mark svg { width: 1.5rem; height: 1.5rem; flex: none; }
+.masthead nav ul {
+  display: flex;
+  gap: 1.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+}
+.masthead nav a { color: var(--ink-muted); text-decoration: none; }
+.masthead nav a:hover { color: var(--ink); text-decoration: underline; }
+
+/* Hero */
+.hero .wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2.5rem;
+  padding-top: clamp(2.5rem, 7vw, 5.5rem);
+  padding-bottom: clamp(3rem, 7vw, 5.5rem);
+}
+@media (min-width: 60rem) {
+  .hero .wrap {
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+    gap: 4rem;
+    align-items: start;
+  }
+}
+h1 {
+  margin: 0;
+  font-weight: 400;
+  font-size: clamp(2.5rem, 6.2vw, 4.75rem);
+  line-height: 1.0;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.lede {
+  margin: 1.75rem 0 0;
+  max-width: 34rem;
+  font-size: clamp(1.1875rem, 1.9vw, 1.375rem);
+  line-height: 1.45;
+}
+.lede strong { font-weight: 600; }
+.sub {
+  margin: 1rem 0 0;
+  max-width: 34rem;
+  color: var(--ink-muted);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  align-items: center;
+  margin-top: 2rem;
+  font-family: var(--mono);
+  font-size: 0.875rem;
+}
+.button {
+  display: inline-block;
+  background: var(--ink);
+  color: var(--paper);
+  padding: 0.8rem 1.15rem;
+  text-decoration: none;
+  transition: transform 120ms ease-out, background-color 160ms ease-out;
+}
+.button:hover { background: var(--seal); }
+.button:active { transform: scale(0.97); }
+.entry {
+  margin: 2.5rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--rule);
+  max-width: 34rem;
+  font-size: 0.9375rem;
+  color: var(--ink-muted);
+}
+
+/* Chain diagram */
+.chain { margin: 0; }
+.chain svg {
+  display: block;
+  width: 100%;
+  max-width: 24rem;
+  height: auto;
+  margin: 0 auto;
+}
+.chain figcaption {
+  max-width: 24rem;
+  margin: 1rem auto 0;
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+}
+.n-box { fill: var(--paper); stroke: var(--rule-strong); stroke-width: 1; }
+.n-box.guest { fill: var(--paper-raised); }
+.n-title { font: 400 17px var(--serif); fill: var(--ink); }
+.n-title.code { font: 500 15px var(--mono); }
+.n-detail { font: 400 13px var(--serif); fill: var(--ink-muted); }
+.n-tag { font: 500 10px var(--mono); letter-spacing: 0.08em; fill: var(--ink-muted); }
+.e-label { font: italic 400 12.5px var(--serif); fill: var(--ink-muted); }
+.b-label { font: 500 10px var(--mono); letter-spacing: 0.08em; fill: var(--seal); }
+.spine { stroke: var(--rule-strong); stroke-width: 1.5; fill: none; }
+.trace, .bracket { stroke: var(--seal); stroke-width: 2.5; fill: none; stroke-linecap: butt; }
+.stop { fill: var(--paper); stroke: var(--rule-strong); stroke-width: 1.5; }
+.stop-on { fill: var(--seal); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .armed .trace { stroke-dasharray: 600; stroke-dashoffset: 600; }
+  .armed .bracket { stroke-dasharray: 560; stroke-dashoffset: 560; }
+  .armed .stop-on, .armed .b-label { opacity: 0; }
+  .armed.run .trace { animation: draw 2.8s cubic-bezier(0.16, 1, 0.3, 1) 0.2s forwards; }
+  .armed.run .bracket { animation: draw 1.6s cubic-bezier(0.16, 1, 0.3, 1) 2s forwards; }
+  .armed.run .stop-on {
+    animation: lit 300ms ease-out forwards;
+    animation-delay: calc(0.2s + var(--i) * 0.3s);
+  }
+  .armed.run .b-label { animation: lit 400ms ease-out 2.8s forwards; }
+}
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes lit { to { opacity: 1; } }
+
+/* Sections */
+section { border-top: 1px solid var(--rule); }
+section > .wrap {
+  padding-top: clamp(3rem, 6vw, 4.5rem);
+  padding-bottom: clamp(3rem, 6vw, 4.5rem);
+}
+h2 {
+  margin: 0 0 0.75rem;
+  font-weight: 400;
+  font-size: clamp(1.75rem, 3.4vw, 2.5rem);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+h3 {
+  margin: 0 0 0.75rem;
+  font-weight: 600;
+  font-size: 1.1875rem;
+  line-height: 1.3;
+  letter-spacing: -0.005em;
+  text-wrap: balance;
+}
+.intro { max-width: var(--measure); margin: 0 0 2.5rem; color: var(--ink-muted); }
+
+/* Proof */
+.proof {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.proof > li {
+  padding: 1.75rem 0;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.proof > li:first-child { border-top: 0; padding-top: 0; }
+@media (min-width: 60rem) {
+  .proof { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .proof > li {
+    border-top: 0;
+    padding: 0 2rem;
+    border-left: 1px solid var(--rule);
+  }
+  .proof > li:first-child { padding-left: 0; border-left: 0; }
+  .proof > li:last-child { padding-right: 0; }
+}
+.proof p { margin: 0 0 1rem; }
+.bundles {
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+  font-size: 0.9375rem;
+}
+.bundles li {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 0.45rem 0;
+  border-top: 1px solid var(--rule);
+}
+.bundles li:last-child { border-bottom: 1px solid var(--rule); }
+.bundles code { font-size: 0.8125rem; color: var(--ink); padding-top: 0.15em; }
+.bundles span { color: var(--ink-muted); }
+.figure {
+  margin: 0 0 1rem;
+  font-family: var(--mono);
+  font-size: 2.75rem;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.figure small {
+  display: block;
+  margin-top: 0.5rem;
+  font-family: var(--serif);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  letter-spacing: 0;
+  color: var(--ink-muted);
+}
+.source {
+  margin-top: auto;
+  padding-top: 0.5rem;
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+.source a { overflow-wrap: anywhere; }
+.caveat { font-size: 0.9375rem; color: var(--ink-muted); }
+
+pre {
+  margin: 0 0 1rem;
+  padding: 1rem 1.1rem;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  overflow-x: auto;
+  white-space: pre;
+  tab-size: 2;
+}
+pre::selection, pre ::selection { background: var(--seal-soft); color: var(--ink); }
+pre .label {
+  display: block;
+  color: var(--code-muted);
+  margin-bottom: 0.4rem;
+}
+.log { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Verify */
+.verify-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2rem;
+}
+@media (min-width: 60rem) {
+  .verify-grid { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 4rem; align-items: start; }
+}
+.verify-grid .intro { margin-bottom: 0; }
+.bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.5rem 0.6rem 0.5rem 1.1rem;
+  background: var(--code-bg);
+  border-bottom: 1px solid #3a352d;
+  color: var(--code-muted);
+  font: 0.75rem var(--mono);
+  min-height: 2.75rem;
+}
+.command pre { margin: 0; font-size: 0.875rem; }
+.copy {
+  min-width: 4.5rem;
+  padding: 0.4rem 0.7rem;
+  background: transparent;
+  color: var(--code-ink);
+  border: 1px solid var(--code-muted);
+  border-radius: 0;
+  font: 500 0.75rem var(--mono);
+  cursor: pointer;
+  transition: background-color 160ms ease-out, transform 120ms ease-out;
+}
+.copy:hover { background: #34302a; }
+.copy:active { transform: scale(0.97); }
+.copy:focus-visible { outline-color: var(--code-ink); outline-offset: 2px; }
+.after { margin: 1rem 0 0; color: var(--ink-muted); font-size: 0.9375rem; }
+
+/* Scope */
+.scope {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-width: 52rem;
+  counter-reset: scope;
+}
+.scope li {
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr);
+  gap: 1.5rem;
+  padding: 1rem 0;
+  border-top: 1px solid var(--rule);
+}
+.scope li:last-child { border-bottom: 1px solid var(--rule); }
+.scope b { font-weight: 600; }
+.scope span { color: var(--ink-muted); }
+@media (max-width: 40rem) {
+  .scope li { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
+}
+
+/* Links */
+.links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid var(--ink);
+}
+@media (min-width: 48rem) { .links { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 72rem) { .links { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.links a {
+  display: block;
+  height: 100%;
+  padding: 1.25rem 1.25rem 1.5rem 0;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink);
+  text-decoration: none;
+}
+.links a:hover .t { color: var(--seal); text-decoration: underline; }
+.links .t { display: block; font-size: 1.25rem; letter-spacing: -0.01em; }
+.links .d { display: block; margin-top: 0.35rem; font-size: 0.9375rem; color: var(--ink-muted); }
+.links .p { display: block; margin-top: 0.6rem; font-family: var(--mono); font-size: 0.75rem; color: var(--ink-muted); overflow-wrap: anywhere; }
+
+/* Footer */
+footer { border-top: 1px solid var(--rule); }
+footer .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 2rem;
+  padding-top: 1.5rem;
+  padding-bottom: 2rem;
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+footer p { margin: 0; }
+
+.vh {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="masthead">
+  <div class="wrap">
+    <a class="mark" href="./" aria-label="Signet, home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M10 2h12l8 8v12l-8 8H10l-8-8V10z" fill="#7d1a1d"/><path d="M11 11h10v10H11z" fill="none" stroke="#edeeea" stroke-width="2.5"/></svg>
+      Signet
+    </a>
+    <nav aria-label="Project">
+      <ul>
+        <li><a href="https://github.com/Ridwannurudeen/signet-qnx">Repository</a></li>
+        <li><a href="https://github.com/Ridwannurudeen/signet-qnx/releases">Releases</a></li>
+        <li><a href="#verify">Verify</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="hero">
+    <div class="wrap">
+      <div>
+        <h1>A TPM for every guest, chained to the host.</h1>
+        <p class="lede"><strong>Every QNX Hypervisor guest gets its own TPM 2.0, and its quote is chained to the host's own measured boot.</strong></p>
+        <p class="sub">Signet is a <code>qvm</code> virtual device and a host daemon for the QNX Hypervisor. Under it, the same driver gives bare QNX 8.0 a <code>/dev/tpm0</code>.</p>
+        <div class="actions">
+          <a class="button" href="#verify">Verify it without QNX</a>
+          <a href="https://github.com/Ridwannurudeen/signet-qnx">Read the source</a>
+        </div>
+        <p class="entry">An entry in the QNX Global Hackathon 2026, Low-level Software: a device driver built as a resource manager, and a Hypervisor virtual device.</p>
+      </div>
+
+      <figure class="chain">
+        <svg viewBox="0 0 346 664" role="img" aria-labelledby="chain-title chain-desc">
+          <title id="chain-title">The Signet chain, from the host's measured boot to the host-chain binding</title>
+          <desc id="chain-desc">Seven steps, top to bottom. 1, host measured boot: signet-measure extends host PCRs 8, 9 and 10. 2, the host TPM, a software TPM in this demonstration. 3, vtpmd: libtpms per guest, with state sealed to the host PCRs; the host TPM unseals that state only on the measured host. 4, the qvm virtual device tpm-tis, one TIS register page, reached from vtpmd over a mode 0600 Unix socket. 5, the QNX guest, whose devc-tpm driver reaches the device over MMIO and serves /dev/tpm0. 6, the guest quote over PCRs 8, 9 and 10 and a verifier's nonce. 7, the host-chain binding: a host quote from the host TPM binds the guest quote.</desc>
+
+          <path class="spine" d="M18 42V610"/>
+          <path class="trace" d="M18 42V610"/>
+          <path class="bracket" d="M314 136H324V610H314"/>
+          <text class="b-label" transform="translate(341 373) rotate(-90)" text-anchor="middle">HOST QUOTE</text>
+
+          <g>
+            <rect class="n-box" x="36" y="10" width="274" height="64"/>
+            <text class="n-tag" x="300" y="26" text-anchor="end">HOST</text>
+            <text class="n-title" x="50" y="38">Host measured boot</text>
+            <text class="n-detail" x="50" y="60">extends host PCRs 8, 9, 10</text>
+          </g>
+          <text class="e-label" x="50" y="94">measures into</text>
+
+          <g>
+            <rect class="n-box" x="36" y="104" width="274" height="64"/>
+            <text class="n-tag" x="300" y="120" text-anchor="end">HOST</text>
+            <text class="n-title" x="50" y="132">Host TPM</text>
+            <text class="n-detail" x="50" y="154">a software TPM in this demonstration</text>
+          </g>
+          <text class="e-label" x="50" y="188">unseals state only on the measured host</text>
+
+          <g>
+            <rect class="n-box" x="36" y="198" width="274" height="64"/>
+            <text class="n-tag" x="300" y="214" text-anchor="end">HOST</text>
+            <text class="n-title code" x="50" y="226">vtpmd</text>
+            <text class="n-detail" x="50" y="248">libtpms per guest, sealed to host PCRs</text>
+          </g>
+          <text class="e-label" x="50" y="282">Unix socket, mode 0600</text>
+
+          <g>
+            <rect class="n-box" x="36" y="292" width="274" height="64"/>
+            <text class="n-tag" x="300" y="308" text-anchor="end">HOST</text>
+            <text class="n-title code" x="50" y="320">qvm vdev tpm-tis</text>
+            <text class="n-detail" x="50" y="342">one TIS register page per guest</text>
+          </g>
+          <text class="e-label" x="50" y="376">MMIO</text>
+
+          <g>
+            <rect class="n-box guest" x="36" y="386" width="274" height="64"/>
+            <text class="n-tag" x="300" y="402" text-anchor="end">GUEST</text>
+            <text class="n-title" x="50" y="414">QNX guest</text>
+            <text class="n-detail" x="50" y="436">devc-tpm driver, /dev/tpm0</text>
+          </g>
+          <text class="e-label" x="50" y="470">quotes</text>
+
+          <g>
+            <rect class="n-box guest" x="36" y="480" width="274" height="64"/>
+            <text class="n-tag" x="300" y="496" text-anchor="end">GUEST</text>
+            <text class="n-title" x="50" y="508">Guest quote</text>
+            <text class="n-detail" x="50" y="530">PCRs 8, 9, 10 over a verifier's nonce</text>
+          </g>
+          <text class="e-label" x="50" y="564">bound into</text>
+
+          <g>
+            <rect class="n-box" x="36" y="574" width="274" height="72"/>
+            <text class="n-tag" x="300" y="590" text-anchor="end">HOST</text>
+            <text class="n-title" x="50" y="602">Host-chain binding</text>
+            <text class="n-detail" x="50" y="624">the host quote binds the guest quote</text>
+          </g>
+
+          <g aria-hidden="true">
+            <rect class="stop" x="13" y="37" width="10" height="10"/>
+            <rect class="stop" x="13" y="131" width="10" height="10"/>
+            <rect class="stop" x="13" y="225" width="10" height="10"/>
+            <rect class="stop" x="13" y="319" width="10" height="10"/>
+            <rect class="stop" x="13" y="413" width="10" height="10"/>
+            <rect class="stop" x="13" y="507" width="10" height="10"/>
+            <rect class="stop" x="13" y="605" width="10" height="10"/>
+            <rect class="stop-on" style="--i:0" x="14" y="38" width="8" height="8"/>
+            <rect class="stop-on" style="--i:1" x="14" y="132" width="8" height="8"/>
+            <rect class="stop-on" style="--i:2" x="14" y="226" width="8" height="8"/>
+            <rect class="stop-on" style="--i:3" x="14" y="320" width="8" height="8"/>
+            <rect class="stop-on" style="--i:4" x="14" y="414" width="8" height="8"/>
+            <rect class="stop-on" style="--i:5" x="14" y="508" width="8" height="8"/>
+            <rect class="stop-on" style="--i:6" x="14" y="606" width="8" height="8"/>
+          </g>
+        </svg>
+        <figcaption>The <code>host-chain</code> run, top to bottom. The offline verifier, <code>host/verify_evidence.py</code>, checks both quotes; the stock <code>tpm2_checkquote</code> checks them again.</figcaption>
+      </figure>
+    </div>
+  </div>
+
+  <section aria-labelledby="proof-h">
+    <div class="wrap">
+      <h2 id="proof-h">What you can check today</h2>
+      <p class="intro">All on QEMU with a software TPM. Every run left its files in the repository, and each claim below points at them.</p>
+      <ol class="proof">
+        <li>
+          <h3>Five evidence bundles, verified offline and in public CI</h3>
+          <p>Each bundle is the files one run left behind. The offline verifier checks them with no QNX, TPM, VM or network.</p>
+          <ul class="bundles">
+            <li><code>vtpm</code><span>A guest through genuine, tampered and restored boots</span></li>
+            <li><code>host-chain</code><span>The host quote binds the guest quote</span></li>
+            <li><code>two-guest</code><span>Two guests, each with its own key and nonce</span></li>
+            <li><code>baseline</code><span>Bare QNX 8.0, PCRs 8, 9, 10 and the gate</span></li>
+            <li><code>firmware-root</code><span>Firmware measures the release into PCR 4</span></li>
+          </ul>
+          <p class="source"><a href="https://github.com/Ridwannurudeen/signet-qnx/tree/master/evidence">evidence/</a> · <a href="https://github.com/Ridwannurudeen/signet-qnx/blob/master/.github/workflows/verify.yml">.github/workflows/verify.yml</a></p>
+        </li>
+        <li>
+          <h3>Every quote cross-checked by a tool Signet did not write</h3>
+          <p class="figure">14 + 1<small>14 quotes in the five bundles, plus the stock guest's quote. CI runs each through the stock <code>tpm2_checkquote</code>.</small></p>
+          <pre><span class="label"># each phase, in CI</span>tpm2_checkquote -u "$phase/ak.pem" \
+  -m "$phase/quote.msg" \
+  -s "$phase/quote.sig" -q "$nonce"</pre>
+          <p class="caveat">The host-chain bundle's bound guest quote is checked over the nonce inside the quote itself, because its nonce is not in the bundle.</p>
+          <p class="source"><a href="https://github.com/Ridwannurudeen/signet-qnx/actions">CI runs</a></p>
+        </li>
+        <li>
+          <h3>An unmodified Linux guest finds the TPM with its own driver</h3>
+          <p>A stock Linux 7.3.8 guest booted under the QNX Hypervisor on aarch64 with Signet's <code>vdev tpm-tis</code>. Its own kernel reported:</p>
+          <pre class="log"><span class="label"># guest kernel log</span>tpm_tis 21000000.tpm: 2.0 TPM (vendor-id 0x1234, device-id 0x1, rev-id 0)</pre>
+          <p class="caveat">One run. Stock tpm2-tools in the guest quoted PCRs 0-10, and the stock <code>tpm2_checkquote</code> verifies that quote. The backend was swtpm on the build machine, so this guest had no <code>vtpmd</code>, sealed state or host chain.</p>
+          <p class="source"><a href="https://github.com/Ridwannurudeen/signet-qnx/tree/master/evidence/stock-guest">evidence/stock-guest/</a></p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="verify" aria-labelledby="verify-h">
+    <div class="wrap verify-grid">
+      <div>
+        <h2 id="verify-h">Verify in one minute, without QNX</h2>
+        <p class="intro">From a clone, with Python 3 and either Python's <code>cryptography</code> package or OpenSSL. The first line of each <code>pins.txt</code> holds that bundle's pins.</p>
+      </div>
+      <div>
+        <div class="command">
+          <div class="bar"><span>bash, from the repository root</span><button class="copy" type="button" data-target="cmd" hidden>Copy</button></div>
+          <pre id="cmd">for b in evidence/*/bundle; do
+  python3 host/verify_evidence.py verify "$b" --source "$PWD" \
+    $(head -n 1 "${b%/bundle}/pins.txt")
+done</pre>
+        </div>
+        <p class="after">Each bundle prints <code>PASS</code>. No QNX, TPM, VM, SSH or network port is needed.</p>
+        <p class="vh" aria-live="polite" id="copy-status"></p>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="scope-h">
+    <div class="wrap">
+      <h2 id="scope-h">Scope</h2>
+      <p class="intro">What ran, and what did not.</p>
+      <ul class="scope">
+        <li><b>aarch64</b><span>The Hypervisor path is verified on aarch64. The x86_64 Hypervisor path builds and has not been run.</span></li>
+        <li><b>Software TPM</b><span>The TPMs are software TPMs. The driver speaks the same MMIO protocol a discrete TPM uses; no hardware TPM was part of this build.</span></li>
+        <li><b>Restart per boot</b><span><code>vtpmd</code> is restarted before each guest boot, which gives each boot a powered-on TPM, as a reset would on hardware.</span></li>
+        <li><b>Recorded runs</b><span>The bundles are recorded-local and unsigned, and the attestation keys are each run's own.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section aria-labelledby="more-h">
+    <div class="wrap">
+      <h2 id="more-h">Go further</h2>
+      <p class="intro">The source, the release, a step-by-step codelab and the film.</p>
+      <ul class="links">
+        <li><a href="https://github.com/Ridwannurudeen/signet-qnx"><span class="t">Repository</span><span class="d">Driver, virtual device, daemon, verifier and every bundle.</span><span class="p">Ridwannurudeen/signet-qnx</span></a></li>
+        <li><a href="https://github.com/Ridwannurudeen/signet-qnx/releases"><span class="t">Releases</span><span class="d">Release notes and attached evidence archives.</span><span class="p">/releases</span></a></li>
+        <li><a href="https://github.com/Ridwannurudeen/signet-qnx/blob/master/markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md"><span class="t">Codelab</span><span class="d">Give a QNX Hypervisor 8.0 guest a virtual TPM: write a <code>qvm</code> virtual device.</span><span class="p">markdown/signet-hypervisor-vtpm-vdev/</span></a></li>
+        <li><a href="https://github.com/Ridwannurudeen/signet-qnx#readme"><span class="t">Film</span><span class="d">The demonstration film is linked from the README.</span><span class="p">README.md</span></a></li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>MIT licence</p>
+    <p>Built from commit <a href="https://github.com/Ridwannurudeen/signet-qnx/commit/aa5a338">aa5a338</a></p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var chain = document.querySelector('.chain');
+  if (!('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  chain.classList.add('armed');
+  var seen = new IntersectionObserver(function (entries) {
+    if (!entries[0].isIntersecting) return;
+    chain.classList.add('run');
+    seen.disconnect();
+  }, { threshold: 0.35 });
+  seen.observe(chain);
+})();
+(function () {
+  var button = document.querySelector('.copy');
+  var status = document.getElementById('copy-status');
+  if (!button || !navigator.clipboard) return;
+  button.hidden = false;
+  button.addEventListener('click', function () {
+    var text = document.getElementById(button.dataset.target).textContent;
+    navigator.clipboard.writeText(text).then(function () {
+      button.textContent = 'Copied';
+      status.textContent = 'Command copied to the clipboard.';
+    }, function () {
+      button.textContent = 'Select';
+      status.textContent = 'Copy was blocked. Select the command and copy it by hand.';
+    });
+    setTimeout(function () { button.textContent = 'Copy'; status.textContent = ''; }, 2000);
+  });
+})();
+</script>
+</body>
+</html>
