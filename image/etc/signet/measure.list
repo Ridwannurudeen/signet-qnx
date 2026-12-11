@@ -1,9 +1,9 @@
 # Signet measurement manifest: "<pcr> <path>"; a directory means each file in it, by name.
-# A "! <path>" line excludes one path. Only one exclusion is used: QNX imagefs serves
-# /proc/boot/procnto-smp-instr from the running kernel's memory image, not from the file on
-# disk, and two reads of the same boot differ in its data pages (verified), so its content
-# cannot be measured reproducibly. The rest of the boot image (startup, drivers, libraries)
-# is measured; see docs/measurement.md for what that does and does not prove.
+# A "! <path>" line excludes one path. Only one exclusion is used: the kernel entry,
+# /proc/boot/procnto-smp-instr. Signet's manifest leaves it out; on the configured UEFI
+# paths, firmware's PCR 4 measurement covers the kernel and the complete IFS instead. The
+# rest of the boot image (startup, drivers, libraries) is measured; see docs/measurement.md
+# for what that does and does not prove.
 ! /proc/boot/procnto-smp-instr
 # PCR 8: the boot image (IFS) as the kernel sees it: startup drivers, boot libraries.
 8 /proc/boot

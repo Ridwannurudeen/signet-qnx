@@ -4,7 +4,7 @@
  *
  * The manifest has one "<pcr> <path>" per line; a directory stands for every regular
  * file in it, in name order. A line "! <path>" excludes exactly that path, for a file the
- * platform cannot serve reproducibly (see measure.list). For each file, with digest =
+ * manifest chooses not to measure (see measure.list). For each file, with digest =
  * SHA-256 of its bytes: TPM2_PCR_Extend into <pcr> of
  * SHA-256("signet-file-v1\0" || path || "\0" || digest), then one log line
  * "<pcr> <digest hex> <path>". The log starts with the header line "# signet-eventlog-v2";
@@ -45,7 +45,7 @@ static unsigned measured;
 #define COMPLETION_PATH "/dev/shmem/signet-measure.complete"
 
 /* Paths the manifest excludes. The list is small and fixed; it exists for platform
- * files whose bytes are not reproducible, never for hiding our own code. */
+ * files the manifest chooses not to measure, never for hiding our own code. */
 #define MAX_SKIP 8
 static const char *skip_paths[MAX_SKIP];
 static unsigned skip_count;

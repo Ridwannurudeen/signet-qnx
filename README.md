@@ -1,10 +1,10 @@
 # Signet: a virtual TPM for QNX Hypervisor guests
 
-**Every QNX Hypervisor guest gets its own TPM 2.0, and its quote is chained to the host's own measured boot.**
+**Every QNX guest under the QNX Hypervisor gets its own TPM 2.0, with its quote chained to the host's own measured boot; an unmodified Linux guest finds the same TPM with its own driver.**
 Under it, the same driver gives bare QNX 8.0 a `/dev/tpm0`, with a measured boot, a remote
 quote and a key that unseals only on the release it was built for.
 
-An unmodified Linux guest finds the TPM with its own driver, and a stock tool verifies its quote.
+A stock tool verifies the Linux guest's quote.
 
 It is an entry in the QNX Global Hackathon 2026, Low-level Software category: a device driver
 built as a resource manager, and a Hypervisor virtual device.
@@ -112,8 +112,8 @@ The remaining limits are listed under [Limits](#limits).
 |---|---|
 | Technological Implementation | A `qvm` virtual device (`vdev/vdev-tpm-tis/`), a libtpms daemon in the QNX host with sealed, rollback-protected state (`vtpmd/`), a driver with TIS and CRB interfaces (`src/devc-tpm/`), and an offline verifier for five evidence profiles (`host/verify_evidence.py`). Five committed bundles, checked in CI |
 | Design | One command verifies every bundle without QNX ([above](#verify-in-one-minute-without-qnx)). The [chain](#the-chain) is one picture. The evidence inspector (`host/inspect.html`) draws a verifier report |
-| Potential Impact | Each guest on a consolidated board gets its own identity and its own proof, chained to the host. See [Impact](#impact) |
-| Innovation & AI Creativity | A TPM device for QNX Hypervisor guests, built on the Hypervisor's virtual-device interface, with each guest's quote bound to the host's own measured boot |
+| Potential Impact | Each QNX guest on a consolidated board gets its own identity and its own proof, chained to the host. See [Impact](#impact) |
+| Innovation & AI Creativity | A TPM device for QNX Hypervisor guests, built on the Hypervisor's virtual-device interface, with each QNX guest's quote bound to the host's own measured boot |
 
 Each claim below has a demonstration to run on a VM and one offline check over its committed
 bundle. The check is the same command in every row, run from a clone:
@@ -172,7 +172,7 @@ A QNX Hypervisor guest sees a TPM through a virtual device, and Signet supplies 
 
 - `vdev/vdev-tpm-tis/` builds `vdev-tpm-tis.so`, a `qvm` virtual device that presents a
   TPM 2.0 TIS FIFO page to a guest. The guest runs Signet's unchanged `devc-tpm` driver on
-  that page. Each guest gets its own backend and its own persistent state.
+  that page. Each QNX guest gets its own backend and its own persistent state.
 - `vtpmd/` is a TPM daemon for the Hypervisor host. It runs libtpms (pinned to a source
   commit and built with a QNX patch) inside the host, serves one guest per instance over a
   mode-0600 Unix socket, and seals each guest's state to the host TPM. The build is described
@@ -403,8 +403,8 @@ other domains, consolidated on one system-on-chip under a hypervisor.
 [ACRN's design notes](https://projectacrn.github.io/latest/developer-guides/hld/hld-security.html)
 describe that consolidation, with a software TPM for each guest. Each guest then needs its own
 identity and its own proof of what it booted, and a verifier needs to know that the guest's
-proof came from a host that is itself unmodified. Signet gives each QNX Hypervisor guest that
-identity and that proof, and chains it to the host's own measured boot.
+proof came from a host that is itself unmodified. Signet gives each QNX guest under the QNX
+Hypervisor that identity and that proof, chained to the host's own measured boot.
 
 The users are the teams that build consolidated boards on the QNX Hypervisor and the
 back-end services that must decide whether to trust each guest: before an update is installed,

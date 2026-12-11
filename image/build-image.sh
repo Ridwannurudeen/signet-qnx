@@ -67,8 +67,8 @@ require_measured() {
     }
 }
 
-# The SDP's TCG package. mkqnximage's own --tcg option also wants an in-process TPM
-# simulator and a TPM driver framework that this SDP does not ship, so list the files here.
+# The SDP's TCG package. Signet lists the files it uses here itself, so the image holds
+# exactly these libraries and each one is measured.
 {
     echo "# Signet: QNX TCG stack from the SDP"
     for f in usr/lib/libtss2-mu.so.1 usr/lib/libtss2-sys.so.1 usr/lib/libtss2-rc.so.1 \
