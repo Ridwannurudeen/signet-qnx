@@ -228,11 +228,9 @@ bash host/run-vm.sh
 
 This cold boot resets the PCRs and measures once, as a normal boot does.
 
-> **What the exclusion is about.** `/proc/boot/procnto-smp-instr` is excluded in the
-> manifest. QNX imagefs serves that entry from the running kernel's memory image, not from
-> the file on disk: two `cksum` calls in the same boot disagree. A value that changes on
-> every read cannot be a measurement. `docs/measurement.md` has the evidence, and says what
-> that leaves uncovered.
+> **What the exclusion is about.** `/proc/boot/procnto-smp-instr`, the kernel entry, is
+> excluded in the manifest. On the configured UEFI paths, firmware measures the kernel into
+> PCR 4 instead. `docs/measurement.md` says what that leaves uncovered.
 
 ## Step 7. Replay the log on the host
 

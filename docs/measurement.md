@@ -243,20 +243,10 @@ controller has it, and a cold boot resets PCR 11.
 
 ## 5. What is excluded, and why
 
-`/proc/boot/procnto-smp-instr` is excluded by a `!` line in the manifest. QNX imagefs serves
-that entry from the running kernel's memory image rather than from the file on disk, and its
-data pages change between reads:
-
-```
-# two reads of the same boot, same file
-cksum /proc/boot/procnto-smp-instr   # differs from the next line
-cksum /proc/boot/procnto-smp-instr
-cmp -l a.bin b.bin                   # differences start inside the image's data
-```
-
-No byte-exact measurement of that entry is possible, so measuring it would make every boot
-unique and every reference meaningless. The rest of the boot image — startup, drivers,
-libraries, utilities, the boot script — is measured and does not have this property.
+`/proc/boot/procnto-smp-instr`, the kernel entry, is excluded by a `!` line in the manifest.
+On the configured UEFI paths, firmware measures the kernel instead (below); on the BIOS path
+the kernel is not covered. The rest of the boot image (startup, drivers, libraries, utilities,
+the boot script) is measured.
 
 PCR 8 cannot detect a tampered kernel inside the IFS. On the configured UEFI paths, the kernel
 and complete IFS are bytes inside the EFI application's hashed PE section, so firmware

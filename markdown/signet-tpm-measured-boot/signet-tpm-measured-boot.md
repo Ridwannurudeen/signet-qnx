@@ -935,7 +935,7 @@ physical TPM transport are unverified.
 - The software TPM and QEMU do not provide a physical hardware root of trust.
 - The software TPM runs on the host and stores its state there. A host that controls
   them is outside this lab's protection.
-- The default BIOS path excludes the kernel's changing imagefs view from PCR 8 and
+- The default BIOS path excludes the kernel entry from PCR 8 and
   leaves pre-measurement code outside the release reference. Optional UEFI PCR 4 covers
   the kernel and complete IFS as EFI application bytes before QNX executes, but does
   not attest firmware integrity or authenticate the image with Secure Boot.

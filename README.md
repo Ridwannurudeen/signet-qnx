@@ -286,10 +286,10 @@ file's path to its digest, so moving a file's content to another path changes th
 Pass `--log-format 2` to `host/signet-verify` for these logs; the demo scripts and
 `host/verify_evidence.py` do.
 
-One exclusion is deliberate and documented: `/proc/boot/procnto-smp-instr`. QNX's imagefs
-serves the running kernel's memory image rather than the file on disk, so two reads of the
-same boot differ in its data pages and no reproducible hash exists. See
-`docs/measurement.md` for evidence and for what this does and does not leave uncovered.
+One exclusion is deliberate and documented: `/proc/boot/procnto-smp-instr`, the kernel
+entry. Signet's manifest does not measure it; on the configured UEFI paths, firmware's PCR 4
+measurement covers the kernel and the complete IFS instead. See `docs/measurement.md` for
+what this does and does not leave uncovered.
 
 ## The demonstration
 
