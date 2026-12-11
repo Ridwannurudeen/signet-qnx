@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Signet: a virtual TPM for QNX Hypervisor guests</title>
-<meta name="description" content="Every QNX Hypervisor guest gets its own TPM 2.0, and its quote is chained to the host's own measured boot.">
+<meta name="description" content="Every QNX guest under the QNX Hypervisor gets its own TPM 2.0, with its quote chained to the host's own measured boot; an unmodified Linux guest finds the same TPM with its own driver.">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#edeeea">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M10 2h12l8 8v12l-8 8H10l-8-8V10z' fill='%237d1a1d'/%3E%3Cpath d='M11 11h10v10H11z' fill='none' stroke='%23edeeea' stroke-width='2.5'/%3E%3C/svg%3E">
@@ -459,8 +459,8 @@ footer p { margin: 0; }
   <div class="hero">
     <div class="wrap">
       <div>
-        <h1>A TPM for every guest, chained to the host.</h1>
-        <p class="lede"><strong>Every QNX Hypervisor guest gets its own TPM 2.0, and its quote is chained to the host's own measured boot.</strong></p>
+        <h1>A TPM for every guest, chained to the host for QNX guests.</h1>
+        <p class="lede"><strong>Every QNX guest under the QNX Hypervisor gets its own TPM 2.0, with its quote chained to the host's own measured boot; an unmodified Linux guest finds the same TPM with its own driver.</strong></p>
         <p class="sub">Signet is a <code>qvm</code> virtual device and a host daemon for the QNX Hypervisor. Under it, the same driver gives bare QNX 8.0 a <code>/dev/tpm0</code>.</p>
         <div class="actions">
           <a class="button" href="#verify">Verify it without QNX</a>
@@ -632,7 +632,7 @@ done</pre>
       <p class="intro">The source, the releases, a step-by-step codelab and the film.</p>
       <ul class="links">
         <li><a href="https://github.com/Ridwannurudeen/signet-qnx"><span class="t">Repository</span><span class="d">Driver, virtual device, daemon, verifier and every bundle.</span><span class="p">Ridwannurudeen/signet-qnx</span></a></li>
-        <li><a href="https://github.com/Ridwannurudeen/signet-qnx/releases"><span class="t">Releases</span><span class="d">Tagged releases of Signet.</span><span class="p">/releases</span></a></li>
+        <li><a href="https://github.com/Ridwannurudeen/signet-qnx/releases"><span class="t">Releases</span><span class="d">The repository's releases page on GitHub.</span><span class="p">/releases</span></a></li>
         <li><a href="https://github.com/Ridwannurudeen/signet-qnx/blob/master/markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md"><span class="t">Codelab</span><span class="d">Give a QNX Hypervisor 8.0 guest a virtual TPM: write a <code>qvm</code> virtual device.</span><span class="p">markdown/signet-hypervisor-vtpm-vdev/</span></a></li>
         <li><a href="https://github.com/Ridwannurudeen/signet-qnx#readme"><span class="t">Film</span><span class="d">The demonstration film will be linked from the README once it is published.</span><span class="p">README.md</span></a></li>
       </ul>
