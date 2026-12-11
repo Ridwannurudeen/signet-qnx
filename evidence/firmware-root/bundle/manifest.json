@@ -1,0 +1,244 @@
+{
+  "ak_sha256": "4c01d24b66b71573bc5019e20cd5aae5741a11051a26d1588e6aad98d0ba150d",
+  "efi_authenticode_sha256": null,
+  "evidence_class": "recorded-local",
+  "files": {
+    "firmware-restored/ak.pem": {
+      "sha256": "4c01d24b66b71573bc5019e20cd5aae5741a11051a26d1588e6aad98d0ba150d",
+      "size": 451
+    },
+    "firmware-restored/checks.json": {
+      "sha256": "913b263d92b646f4f9e36879296d6fa3c4c441f1551bdaad6980fcd8a652e67f",
+      "size": 6445
+    },
+    "firmware-restored/eventlog": {
+      "sha256": "260452313202624e709cb67f2dc2c9b4225f407f73066739da00a7efe49612bc",
+      "size": 19880
+    },
+    "firmware-restored/gate.log": {
+      "sha256": "29353f4f9f020d56414c9d1a5316eb6b92dccafe2d2a0f18c2ae2364d98b5ada",
+      "size": 113
+    },
+    "firmware-restored/nonce.hex": {
+      "sha256": "33a22e2445b6442ee97c8200f6ad3e8d8c90c3cd21e7171ffbb855832b72f6c6",
+      "size": 64
+    },
+    "firmware-restored/pcrs.bin": {
+      "sha256": "b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5",
+      "size": 128
+    },
+    "firmware-restored/quote.msg": {
+      "sha256": "d5148b26125ee1943a45c48e53533f8bfd97b89d4cf0841c33c23012bdeeeb74",
+      "size": 145
+    },
+    "firmware-restored/quote.sig": {
+      "sha256": "bffa3c082d252e66db9e1b5f1402760eeb39841483cb0539f775532466c0f418",
+      "size": 262
+    },
+    "firmware-restored/release.pcrs": {
+      "sha256": "b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5",
+      "size": 128
+    },
+    "firmware-tampered/ak.pem": {
+      "sha256": "4c01d24b66b71573bc5019e20cd5aae5741a11051a26d1588e6aad98d0ba150d",
+      "size": 451
+    },
+    "firmware-tampered/checks.json": {
+      "sha256": "a305f5f1bbf14309a5779136922957f1a2bdace95810df462e90a0ff1c61aeff",
+      "size": 6417
+    },
+    "firmware-tampered/eventlog": {
+      "sha256": "260452313202624e709cb67f2dc2c9b4225f407f73066739da00a7efe49612bc",
+      "size": 19880
+    },
+    "firmware-tampered/gate.log": {
+      "sha256": "85ae9838f44fa313895afcfafda2a7ccfe731c2c404bcc31282e65473c076fc0",
+      "size": 107
+    },
+    "firmware-tampered/nonce.hex": {
+      "sha256": "9d6d7819feeab5a9d372696755cd037595562aa3a6b3f9a06b5c419b65729d1e",
+      "size": 64
+    },
+    "firmware-tampered/pcrs.bin": {
+      "sha256": "399efaadc861ff62b15a58b4762fce2a5085d993570f71e2d578b637cd96462e",
+      "size": 128
+    },
+    "firmware-tampered/quote.msg": {
+      "sha256": "b4e71712110c0c92561bc07ee748c087cf1449560b65d8dc4e59f9e07ad8dbd2",
+      "size": 145
+    },
+    "firmware-tampered/quote.sig": {
+      "sha256": "510b2377e79faed18060db9fdfb158428ff7e107ace72b9be171e33d72d6fe90",
+      "size": 262
+    },
+    "firmware-tampered/release.pcrs": {
+      "sha256": "b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5",
+      "size": 128
+    },
+    "genuine/ak.pem": {
+      "sha256": "4c01d24b66b71573bc5019e20cd5aae5741a11051a26d1588e6aad98d0ba150d",
+      "size": 451
+    },
+    "genuine/checks.json": {
+      "sha256": "31e70b151b8809eb7ea0fe90afc66a8015f979e037d22e1f3df4837f636e0b8d",
+      "size": 6435
+    },
+    "genuine/eventlog": {
+      "sha256": "260452313202624e709cb67f2dc2c9b4225f407f73066739da00a7efe49612bc",
+      "size": 19880
+    },
+    "genuine/gate.log": {
+      "sha256": "29353f4f9f020d56414c9d1a5316eb6b92dccafe2d2a0f18c2ae2364d98b5ada",
+      "size": 113
+    },
+    "genuine/nonce.hex": {
+      "sha256": "e7bffee20d52e53b420fdfb5301d8c11e8a1cc1d9a30cdc70f6f0eefaa559e6f",
+      "size": 64
+    },
+    "genuine/pcrs.bin": {
+      "sha256": "b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5",
+      "size": 128
+    },
+    "genuine/quote.msg": {
+      "sha256": "a0ce70b4b861d54af1ba237ce2214c264007cf652250ffdd57c764fc7f44ac4a",
+      "size": 145
+    },
+    "genuine/quote.sig": {
+      "sha256": "2aa256e93475b4693b690ee161ff8eb4ff08ab28f26b0dd38bdf7d282fb9a59b",
+      "size": 262
+    },
+    "genuine/release.pcrs": {
+      "sha256": "b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5",
+      "size": 128
+    }
+  },
+  "key_fingerprint": "bb9fa9e51216f8a0",
+  "profile": "signet-firmware-root-v1",
+  "reference_sha256": "b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5",
+  "source": {
+    "commit": "70ff94eddc6c026d791983a928f274bc253b3c7c",
+    "log_format": 2,
+    "pcr9_paths": [
+      "/system/bin/devc-tpm",
+      "/system/lib/libtss2-tcti-device.so.0",
+      "/system/bin/tabrm",
+      "/system/lib/libtcti_tabrm.so.1",
+      "/system/lib/dll/tabrm_rm_mod_intel.so",
+      "/system/lib/libtss2-esys.so.1",
+      "/system/lib/libtss2-sys.so.1",
+      "/system/lib/libtss2-mu.so.1",
+      "/system/lib/libtss2-tctildr.so.1",
+      "/system/lib/libtss2-rc.so.1",
+      "/system/lib/libtss2_helper.so.1",
+      "/system/lib/libtss2-tcti-tabrm.so.0",
+      "/system/bin/tpmprobe",
+      "/system/bin/signet-measure",
+      "/system/bin/signet-gate",
+      "/system/bin/signet-provision",
+      "/system/bin/signet-quote",
+      "/system/bin/signet-controller",
+      "/system/bin/tpm2_activatecredential",
+      "/system/bin/tpm2_certify",
+      "/system/bin/tpm2_certifyX509certutil",
+      "/system/bin/tpm2_certifycreation",
+      "/system/bin/tpm2_changeauth",
+      "/system/bin/tpm2_changeeps",
+      "/system/bin/tpm2_changepps",
+      "/system/bin/tpm2_checkquote",
+      "/system/bin/tpm2_clear",
+      "/system/bin/tpm2_clearcontrol",
+      "/system/bin/tpm2_clockrateadjust",
+      "/system/bin/tpm2_commit",
+      "/system/bin/tpm2_create",
+      "/system/bin/tpm2_createak",
+      "/system/bin/tpm2_createek",
+      "/system/bin/tpm2_createpolicy",
+      "/system/bin/tpm2_createprimary",
+      "/system/bin/tpm2_dictionarylockout",
+      "/system/bin/tpm2_duplicate",
+      "/system/bin/tpm2_ecdhkeygen",
+      "/system/bin/tpm2_ecdhzgen",
+      "/system/bin/tpm2_ecephemeral",
+      "/system/bin/tpm2_encryptdecrypt",
+      "/system/bin/tpm2_eventlog",
+      "/system/bin/tpm2_evictcontrol",
+      "/system/bin/tpm2_flushcontext",
+      "/system/bin/tpm2_getcap",
+      "/system/bin/tpm2_getcommandauditdigest",
+      "/system/bin/tpm2_geteccparameters",
+      "/system/bin/tpm2_getekcertificate",
+      "/system/bin/tpm2_getpolicydigest",
+      "/system/bin/tpm2_getrandom",
+      "/system/bin/tpm2_getsessionauditdigest",
+      "/system/bin/tpm2_gettestresult",
+      "/system/bin/tpm2_gettime",
+      "/system/bin/tpm2_hash",
+      "/system/bin/tpm2_hierarchycontrol",
+      "/system/bin/tpm2_hmac",
+      "/system/bin/tpm2_import",
+      "/system/bin/tpm2_incrementalselftest",
+      "/system/bin/tpm2_load",
+      "/system/bin/tpm2_loadexternal",
+      "/system/bin/tpm2_makecredential",
+      "/system/bin/tpm2_nvcertify",
+      "/system/bin/tpm2_nvdefine",
+      "/system/bin/tpm2_nvextend",
+      "/system/bin/tpm2_nvincrement",
+      "/system/bin/tpm2_nvread",
+      "/system/bin/tpm2_nvreadlock",
+      "/system/bin/tpm2_nvreadpublic",
+      "/system/bin/tpm2_nvsetbits",
+      "/system/bin/tpm2_nvundefine",
+      "/system/bin/tpm2_nvwrite",
+      "/system/bin/tpm2_nvwritelock",
+      "/system/bin/tpm2_pcrallocate",
+      "/system/bin/tpm2_pcrevent",
+      "/system/bin/tpm2_pcrextend",
+      "/system/bin/tpm2_pcrread",
+      "/system/bin/tpm2_pcrreset",
+      "/system/bin/tpm2_policyauthorize",
+      "/system/bin/tpm2_policyauthorizenv",
+      "/system/bin/tpm2_policyauthvalue",
+      "/system/bin/tpm2_policycommandcode",
+      "/system/bin/tpm2_policycountertimer",
+      "/system/bin/tpm2_policycphash",
+      "/system/bin/tpm2_policyduplicationselect",
+      "/system/bin/tpm2_policylocality",
+      "/system/bin/tpm2_policynamehash",
+      "/system/bin/tpm2_policynv",
+      "/system/bin/tpm2_policynvwritten",
+      "/system/bin/tpm2_policyor",
+      "/system/bin/tpm2_policypassword",
+      "/system/bin/tpm2_policypcr",
+      "/system/bin/tpm2_policyrestart",
+      "/system/bin/tpm2_policysecret",
+      "/system/bin/tpm2_policysigned",
+      "/system/bin/tpm2_policytemplate",
+      "/system/bin/tpm2_policyticket",
+      "/system/bin/tpm2_print",
+      "/system/bin/tpm2_quote",
+      "/system/bin/tpm2_rc_decode",
+      "/system/bin/tpm2_readclock",
+      "/system/bin/tpm2_readpublic",
+      "/system/bin/tpm2_rsadecrypt",
+      "/system/bin/tpm2_rsaencrypt",
+      "/system/bin/tpm2_selftest",
+      "/system/bin/tpm2_send",
+      "/system/bin/tpm2_sessionconfig",
+      "/system/bin/tpm2_setclock",
+      "/system/bin/tpm2_setcommandauditstatus",
+      "/system/bin/tpm2_setprimarypolicy",
+      "/system/bin/tpm2_shutdown",
+      "/system/bin/tpm2_sign",
+      "/system/bin/tpm2_startauthsession",
+      "/system/bin/tpm2_startup",
+      "/system/bin/tpm2_stirrandom",
+      "/system/bin/tpm2_testparms",
+      "/system/bin/tpm2_unseal",
+      "/system/bin/tpm2_verifysignature",
+      "/system/bin/tpm2_zgen2phase"
+    ],
+    "tree": "420458c8702a4271dbb93ffafff7c25a403a07cd",
+    "verifier_sha256": "dbf33023d98e8f2f117b2dbc866400892c86da1691eb75ab9983d14953588ced"
+  }
+}

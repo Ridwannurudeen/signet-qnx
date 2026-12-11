@@ -84,5 +84,13 @@ jobs:
               tpm2_checkquote -u "$phase/ak.pem" -m "$phase/quote.msg" \
                 -s "$phase/quote.sig" -q "$nonce" || status=1
             done
+            # The host-chain bundle also carries the guest quote its host quotes bind to. Its
+            # nonce is not in the bundle, so this checks the signature over the quote's own nonce.
+            if [ -f "$bundle/bind-quote.msg" ]; then
+              nonce=$(python3 -c 'import sys; d = open(sys.argv[1], "rb").read(); o = 8 + int.from_bytes(d[6:8], "big"); print(d[o + 2:o + 2 + int.from_bytes(d[o:o + 2], "big")].hex())' "$bundle/bind-quote.msg")
+              echo "== $bundle/bind-quote.msg: tpm2_checkquote"
+              tpm2_checkquote -u "$bundle/bind-ak.pem" -m "$bundle/bind-quote.msg" \
+                -s "$bundle/bind-quote.sig" -q "$nonce" || status=1
+            fi
           done
           exit $status

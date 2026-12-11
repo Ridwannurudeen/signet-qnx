@@ -1,0 +1,2 @@
+--commit 70ff94eddc6c026d791983a928f274bc253b3c7c --profile signet-firmware-root-v1 --ak-sha256 4c01d24b66b71573bc5019e20cd5aae5741a11051a26d1588e6aad98d0ba150d --reference-sha256 b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5 --key-fingerprint bb9fa9e51216f8a0 
+# git -c tar.umask=0002 archive --format=tar 70ff94eddc6c026d791983a928f274bc253b3c7c | sha256sum: 60faa5620084d71866dd2e96516cc271a0b4310c6e4775bdaec2e9fe9cf44473

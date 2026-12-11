@@ -1,0 +1,243 @@
+{
+  "ak_sha256": "cf47a30a894efcc8694cd8e3850df77f4ae10f28f72e4b835c8d9290b2fe58cf",
+  "evidence_class": "recorded-local",
+  "files": {
+    "genuine/ak.pem": {
+      "sha256": "cf47a30a894efcc8694cd8e3850df77f4ae10f28f72e4b835c8d9290b2fe58cf",
+      "size": 451
+    },
+    "genuine/checks.json": {
+      "sha256": "cf6016fe6ecd82179c8468c49caf62c4b3b3af05f842377bb0cbad22fbe9fee9",
+      "size": 6813
+    },
+    "genuine/eventlog": {
+      "sha256": "af0103cce8f648368a4de2c3c946cb8e2b0d823deb2b87ef769eaf4632c15465",
+      "size": 19880
+    },
+    "genuine/gate.log": {
+      "sha256": "f9ada98b39a8c57308cae4e6c954e086ed57b5781c48a4ea2389c70f03db5c33",
+      "size": 113
+    },
+    "genuine/nonce.hex": {
+      "sha256": "4d65fc9b5330cd56cbf5806c58f618a9c41f4cb1ce0f1a1cea089c780c0c8b5b",
+      "size": 64
+    },
+    "genuine/pcrs.bin": {
+      "sha256": "a73b4bbd36ae21d550bc9b6be7843c0d8861e02434b4e1c5b6d6aca0b9e64f18",
+      "size": 96
+    },
+    "genuine/quote.msg": {
+      "sha256": "6c205fdc0aece8c43d1b767711e1c106759f0afa93edf6adc7edfeb163a7143c",
+      "size": 145
+    },
+    "genuine/quote.sig": {
+      "sha256": "952876e68c730c3b2dc376ef9dc6097329c868b87bf74249d4020f2a6d0344a7",
+      "size": 262
+    },
+    "genuine/release.pcrs": {
+      "sha256": "a73b4bbd36ae21d550bc9b6be7843c0d8861e02434b4e1c5b6d6aca0b9e64f18",
+      "size": 96
+    },
+    "restored/ak.pem": {
+      "sha256": "cf47a30a894efcc8694cd8e3850df77f4ae10f28f72e4b835c8d9290b2fe58cf",
+      "size": 451
+    },
+    "restored/checks.json": {
+      "sha256": "b7ac0ef5c97e703c0b71be3cb25c4937160805bf959aec603fc4c55dfd90c7bf",
+      "size": 6814
+    },
+    "restored/eventlog": {
+      "sha256": "af0103cce8f648368a4de2c3c946cb8e2b0d823deb2b87ef769eaf4632c15465",
+      "size": 19880
+    },
+    "restored/gate.log": {
+      "sha256": "f9ada98b39a8c57308cae4e6c954e086ed57b5781c48a4ea2389c70f03db5c33",
+      "size": 113
+    },
+    "restored/nonce.hex": {
+      "sha256": "6b9933230a26f421179bf6c9aed836565f4a0b7824c79261489119d17d0613f0",
+      "size": 64
+    },
+    "restored/pcrs.bin": {
+      "sha256": "a73b4bbd36ae21d550bc9b6be7843c0d8861e02434b4e1c5b6d6aca0b9e64f18",
+      "size": 96
+    },
+    "restored/quote.msg": {
+      "sha256": "14810a073a3641066eff12d2a1e5d0e690bf18d3922489236aa1fec51cdf4d4e",
+      "size": 145
+    },
+    "restored/quote.sig": {
+      "sha256": "cfdcc3ebce12b50e98c07cefe9f12b338c513ec7a865afa20598c47772a04b9d",
+      "size": 262
+    },
+    "restored/release.pcrs": {
+      "sha256": "a73b4bbd36ae21d550bc9b6be7843c0d8861e02434b4e1c5b6d6aca0b9e64f18",
+      "size": 96
+    },
+    "tampered/ak.pem": {
+      "sha256": "cf47a30a894efcc8694cd8e3850df77f4ae10f28f72e4b835c8d9290b2fe58cf",
+      "size": 451
+    },
+    "tampered/checks.json": {
+      "sha256": "9a28e3977e7b9c355a157772ac38927776546c47626b06fe3642b4822534a3d0",
+      "size": 6856
+    },
+    "tampered/eventlog": {
+      "sha256": "ad9af7a9c592ee4daf2f8c2347281f84940e5369aaf4c529c2bd28b20b07a7c5",
+      "size": 19880
+    },
+    "tampered/gate.log": {
+      "sha256": "85ae9838f44fa313895afcfafda2a7ccfe731c2c404bcc31282e65473c076fc0",
+      "size": 107
+    },
+    "tampered/nonce.hex": {
+      "sha256": "d58c7aaafc35986afa909cf54b53badff3b12eb910ae1fcd49c22447e2ed28a1",
+      "size": 64
+    },
+    "tampered/pcrs.bin": {
+      "sha256": "4ad81218b598ccb3764402d00f28fb6ac459f73a9a6ff1844082ae736e7873a9",
+      "size": 96
+    },
+    "tampered/quote.msg": {
+      "sha256": "d0ae2d9584e044d91df3affda6d2f09f666cbd316d625160916880f04391277a",
+      "size": 145
+    },
+    "tampered/quote.sig": {
+      "sha256": "7f42d66b51ce1f0a5f55e863ad4acaefa57dd50032564285ed575ff422959da0",
+      "size": 262
+    },
+    "tampered/release.pcrs": {
+      "sha256": "a73b4bbd36ae21d550bc9b6be7843c0d8861e02434b4e1c5b6d6aca0b9e64f18",
+      "size": 96
+    }
+  },
+  "key_fingerprint": "89daed24e56c6c12",
+  "profile": "signet-baseline-pcr8-10-v1",
+  "reference_sha256": "a73b4bbd36ae21d550bc9b6be7843c0d8861e02434b4e1c5b6d6aca0b9e64f18",
+  "source": {
+    "commit": "70ff94eddc6c026d791983a928f274bc253b3c7c",
+    "log_format": 2,
+    "pcr9_paths": [
+      "/system/bin/devc-tpm",
+      "/system/lib/libtss2-tcti-device.so.0",
+      "/system/bin/tabrm",
+      "/system/lib/libtcti_tabrm.so.1",
+      "/system/lib/dll/tabrm_rm_mod_intel.so",
+      "/system/lib/libtss2-esys.so.1",
+      "/system/lib/libtss2-sys.so.1",
+      "/system/lib/libtss2-mu.so.1",
+      "/system/lib/libtss2-tctildr.so.1",
+      "/system/lib/libtss2-rc.so.1",
+      "/system/lib/libtss2_helper.so.1",
+      "/system/lib/libtss2-tcti-tabrm.so.0",
+      "/system/bin/tpmprobe",
+      "/system/bin/signet-measure",
+      "/system/bin/signet-gate",
+      "/system/bin/signet-provision",
+      "/system/bin/signet-quote",
+      "/system/bin/signet-controller",
+      "/system/bin/tpm2_activatecredential",
+      "/system/bin/tpm2_certify",
+      "/system/bin/tpm2_certifyX509certutil",
+      "/system/bin/tpm2_certifycreation",
+      "/system/bin/tpm2_changeauth",
+      "/system/bin/tpm2_changeeps",
+      "/system/bin/tpm2_changepps",
+      "/system/bin/tpm2_checkquote",
+      "/system/bin/tpm2_clear",
+      "/system/bin/tpm2_clearcontrol",
+      "/system/bin/tpm2_clockrateadjust",
+      "/system/bin/tpm2_commit",
+      "/system/bin/tpm2_create",
+      "/system/bin/tpm2_createak",
+      "/system/bin/tpm2_createek",
+      "/system/bin/tpm2_createpolicy",
+      "/system/bin/tpm2_createprimary",
+      "/system/bin/tpm2_dictionarylockout",
+      "/system/bin/tpm2_duplicate",
+      "/system/bin/tpm2_ecdhkeygen",
+      "/system/bin/tpm2_ecdhzgen",
+      "/system/bin/tpm2_ecephemeral",
+      "/system/bin/tpm2_encryptdecrypt",
+      "/system/bin/tpm2_eventlog",
+      "/system/bin/tpm2_evictcontrol",
+      "/system/bin/tpm2_flushcontext",
+      "/system/bin/tpm2_getcap",
+      "/system/bin/tpm2_getcommandauditdigest",
+      "/system/bin/tpm2_geteccparameters",
+      "/system/bin/tpm2_getekcertificate",
+      "/system/bin/tpm2_getpolicydigest",
+      "/system/bin/tpm2_getrandom",
+      "/system/bin/tpm2_getsessionauditdigest",
+      "/system/bin/tpm2_gettestresult",
+      "/system/bin/tpm2_gettime",
+      "/system/bin/tpm2_hash",
+      "/system/bin/tpm2_hierarchycontrol",
+      "/system/bin/tpm2_hmac",
+      "/system/bin/tpm2_import",
+      "/system/bin/tpm2_incrementalselftest",
+      "/system/bin/tpm2_load",
+      "/system/bin/tpm2_loadexternal",
+      "/system/bin/tpm2_makecredential",
+      "/system/bin/tpm2_nvcertify",
+      "/system/bin/tpm2_nvdefine",
+      "/system/bin/tpm2_nvextend",
+      "/system/bin/tpm2_nvincrement",
+      "/system/bin/tpm2_nvread",
+      "/system/bin/tpm2_nvreadlock",
+      "/system/bin/tpm2_nvreadpublic",
+      "/system/bin/tpm2_nvsetbits",
+      "/system/bin/tpm2_nvundefine",
+      "/system/bin/tpm2_nvwrite",
+      "/system/bin/tpm2_nvwritelock",
+      "/system/bin/tpm2_pcrallocate",
+      "/system/bin/tpm2_pcrevent",
+      "/system/bin/tpm2_pcrextend",
+      "/system/bin/tpm2_pcrread",
+      "/system/bin/tpm2_pcrreset",
+      "/system/bin/tpm2_policyauthorize",
+      "/system/bin/tpm2_policyauthorizenv",
+      "/system/bin/tpm2_policyauthvalue",
+      "/system/bin/tpm2_policycommandcode",
+      "/system/bin/tpm2_policycountertimer",
+      "/system/bin/tpm2_policycphash",
+      "/system/bin/tpm2_policyduplicationselect",
+      "/system/bin/tpm2_policylocality",
+      "/system/bin/tpm2_policynamehash",
+      "/system/bin/tpm2_policynv",
+      "/system/bin/tpm2_policynvwritten",
+      "/system/bin/tpm2_policyor",
+      "/system/bin/tpm2_policypassword",
+      "/system/bin/tpm2_policypcr",
+      "/system/bin/tpm2_policyrestart",
+      "/system/bin/tpm2_policysecret",
+      "/system/bin/tpm2_policysigned",
+      "/system/bin/tpm2_policytemplate",
+      "/system/bin/tpm2_policyticket",
+      "/system/bin/tpm2_print",
+      "/system/bin/tpm2_quote",
+      "/system/bin/tpm2_rc_decode",
+      "/system/bin/tpm2_readclock",
+      "/system/bin/tpm2_readpublic",
+      "/system/bin/tpm2_rsadecrypt",
+      "/system/bin/tpm2_rsaencrypt",
+      "/system/bin/tpm2_selftest",
+      "/system/bin/tpm2_send",
+      "/system/bin/tpm2_sessionconfig",
+      "/system/bin/tpm2_setclock",
+      "/system/bin/tpm2_setcommandauditstatus",
+      "/system/bin/tpm2_setprimarypolicy",
+      "/system/bin/tpm2_shutdown",
+      "/system/bin/tpm2_sign",
+      "/system/bin/tpm2_startauthsession",
+      "/system/bin/tpm2_startup",
+      "/system/bin/tpm2_stirrandom",
+      "/system/bin/tpm2_testparms",
+      "/system/bin/tpm2_unseal",
+      "/system/bin/tpm2_verifysignature",
+      "/system/bin/tpm2_zgen2phase"
+    ],
+    "tree": "420458c8702a4271dbb93ffafff7c25a403a07cd",
+    "verifier_sha256": "dbf33023d98e8f2f117b2dbc866400892c86da1691eb75ab9983d14953588ced"
+  }
+}

@@ -1,0 +1,5 @@
+# signet-eventlog-v2
+8 0fcd73bb01b4d479b63e93a9e7d6a1a804ec2aa7898f422c9877e66fb5d4a0aa /proc/boot/devc-tpm
+9 1fe108bf7af3b31c4fbd6866879f8eaee1315ae0ab6cf7d91048194c79d59361 /proc/boot/libtss2-tcti-device.so.0
+9 e61644f4b2b9f31760dca1099c1d996d91c936ec663401d8f007e49f96fa6290 /proc/boot/signet-measure
+10 35389250add69fbdeaf4d34cc31afe00615c8172953cef69fcba64ff8b18fff8 /proc/boot/vtpm-guest.sh

@@ -1,0 +1,90 @@
+{
+  "phase": "tampered",
+  "profile": "signet-vtpm-stage2-v1",
+  "reference": {
+    "argv": [
+      "reference",
+      "--log-format",
+      "2",
+      "--eventlog",
+      "eventlog",
+      "--pcrs",
+      "pcrs.bin",
+      "-o",
+      "replayed.pcrs"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "replay PCR  8 b23642bc4a877f8008baa97d50e1a8ba86a8e29ff041abeb587f89665e6d6f97\nreplay PCR  9 456dbc1b4dcbf870069afb4b674cd165f0648781eb102f29d46b2195a8193b6c\nreplay PCR 10 45e3e35d7331c0b73fcdc367baaf6f508d52f8d35fb5a07a94c920048326c19a\nverdict: PASS, reference for 3 PCRs from 4 measurements\n"
+  },
+  "source": {
+    "commit": "70ff94eddc6c026d791983a928f274bc253b3c7c",
+    "log_format": 2,
+    "tree": "420458c8702a4271dbb93ffafff7c25a403a07cd",
+    "verifier_sha256": "dbf33023d98e8f2f117b2dbc866400892c86da1691eb75ab9983d14953588ced",
+    "vtpm_inventory": [
+      [
+        8,
+        "/proc/boot/devc-tpm"
+      ],
+      [
+        9,
+        "/proc/boot/libtss2-tcti-device.so.0"
+      ],
+      [
+        9,
+        "/proc/boot/signet-measure"
+      ],
+      [
+        10,
+        "/proc/boot/vtpm-guest.sh"
+      ]
+    ]
+  },
+  "verify_local": {
+    "argv": [
+      "verify",
+      "--log-format",
+      "2",
+      "--require-signet-pcrs",
+      "--ak",
+      "ak.pem",
+      "--nonce-file",
+      "nonce.hex",
+      "--quote",
+      "quote.msg",
+      "--sig",
+      "quote.sig",
+      "--eventlog",
+      "eventlog",
+      "--expected",
+      "replayed.pcrs"
+    ],
+    "returncode": 0,
+    "stderr": "",
+    "stdout": "measured PCR  8 b23642bc4a877f8008baa97d50e1a8ba86a8e29ff041abeb587f89665e6d6f97\nmeasured PCR  9 456dbc1b4dcbf870069afb4b674cd165f0648781eb102f29d46b2195a8193b6c\nmeasured PCR 10 45e3e35d7331c0b73fcdc367baaf6f508d52f8d35fb5a07a94c920048326c19a\nverdict: PASS, quote signature valid, 4 measurements replay, 3 PCRs match the release reference\n"
+  },
+  "verify_release": {
+    "argv": [
+      "verify",
+      "--log-format",
+      "2",
+      "--require-signet-pcrs",
+      "--ak",
+      "ak.pem",
+      "--nonce-file",
+      "nonce.hex",
+      "--quote",
+      "quote.msg",
+      "--sig",
+      "quote.sig",
+      "--eventlog",
+      "eventlog",
+      "--expected",
+      "release.pcrs"
+    ],
+    "returncode": 1,
+    "stderr": "verdict: FAIL, PCR 9 differs from the release reference\n  PCR  9 expected f2fe43b307ca418329f650c864182d7b802c8436b7010788585d9d5a853d3712\n",
+    "stdout": "measured PCR  8 b23642bc4a877f8008baa97d50e1a8ba86a8e29ff041abeb587f89665e6d6f97\nmeasured PCR  9 456dbc1b4dcbf870069afb4b674cd165f0648781eb102f29d46b2195a8193b6c\nmeasured PCR 10 45e3e35d7331c0b73fcdc367baaf6f508d52f8d35fb5a07a94c920048326c19a\n"
+  }
+}
