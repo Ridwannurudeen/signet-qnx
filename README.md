@@ -100,6 +100,8 @@ python3 host/verify_evidence.py verify evidence/<name>/bundle --source "$PWD" $(
 | Signet's TPM resource manager and device TCTI measure selected files into PCRs 8/9/10; a host verifier replays the log, checks the signed quote over a nonce, and rejects a changed PCR 9 so the gate refuses to unseal the key. | `bash host/demo.sh all` | `baseline` |
 | On the configured UEFI path, firmware measures the release EFI application (kernel and complete IFS) into PCR 4 before QNX starts; the host predicts PCR 4. A flipped kernel byte moves PCR 4 while PCRs 8-10 stay unchanged, the verifier rejects and the gate stays shut; restoring the byte recovers. | `bash host/demo.sh firmware-root` | `firmware-root` |
 
+The Hypervisor rows are verified on aarch64. The x86_64 Hypervisor path builds and has not been run.
+
 The second line of each `pins.txt` records the SHA-256 of
 `git -c tar.umask=0002 archive --format=tar <commit>`, which anyone can recompute from the
 repository; the explicit `tar.umask=0002` makes the digest independent of a reader's
