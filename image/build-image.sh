@@ -67,8 +67,8 @@ require_measured() {
     }
 }
 
-# The SDP's TCG package. Signet lists the files it uses here itself, so the image holds
-# exactly these libraries and each one is measured.
+# The SDP's TCG package. Signet lists the files it uses here itself; each one must be
+# in the measurement manifest.
 {
     echo "# Signet: QNX TCG stack from the SDP"
     for f in usr/lib/libtss2-mu.so.1 usr/lib/libtss2-sys.so.1 usr/lib/libtss2-rc.so.1 \
