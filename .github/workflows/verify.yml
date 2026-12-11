@@ -94,3 +94,9 @@ jobs:
             fi
           done
           exit $status
+
+      - name: Check the stock guest's quote with tpm2_checkquote
+        run: |
+          E=evidence/stock-guest
+          tpm2_checkquote -u "$E/ak.pem" -m "$E/quote.msg" -s "$E/quote.sig" \
+            -f "$E/quote.pcrs" -g sha256 -q "$(tr -d '[:space:]' < "$E/nonce.hex")"

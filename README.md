@@ -4,6 +4,8 @@
 Under it, the same driver gives bare QNX 8.0 a `/dev/tpm0`, with a measured boot, a remote
 quote and a key that unseals only on the release it was built for.
 
+An unmodified Linux guest finds the TPM with its own driver, and a stock tool verifies its quote.
+
 It is an entry in the QNX Global Hackathon 2026, Low-level Software category: a device driver
 built as a resource manager, and a Hypervisor virtual device.
 
@@ -20,9 +22,37 @@ five are committed under [`evidence/`](evidence/):
 | [`baseline`](evidence/baseline/) | Bare QNX 8.0: PCRs 8, 9 and 10, a verified quote, and a gate that refuses to unseal the key after one changed byte |
 | [`firmware-root`](evidence/firmware-root/) | Firmware measures the release EFI application, kernel and complete IFS, into PCR 4 before QNX starts |
 
-The guests are QNX 8.0 guests running Signet's own driver. The CI workflow verifies all five
-bundles and cross-checks every quote in them with the stock `tpm2_checkquote`, a tool Signet
-did not write. The test suite: 840 passed, 4 skipped in CI at `70ff94e`.
+In the five bundles, the guests are QNX 8.0 guests running Signet's own driver. The CI
+workflow verifies all five bundles and cross-checks every quote in them with the stock
+`tpm2_checkquote`, a tool Signet did not write. The test suite: 840 passed, 4 skipped in CI at `70ff94e`.
+
+## A stock guest
+
+An unmodified Linux 7.3.8 guest booted under the QNX Hypervisor on aarch64 with Signet's
+`vdev tpm-tis`, the device code at `70ff94e`. Its own kernel reported:
+
+```
+tpm_tis 21000000.tpm: 2.0 TPM (vendor-id 0x1234, device-id 0x1, rev-id 0)
+```
+
+Stock tpm2-tools in the guest read PCRs 0-10 and quoted them over a nonce the build machine
+chose. The stock `tpm2_checkquote` verifies that quote, from a clone:
+
+```bash
+E=evidence/stock-guest
+tpm2_checkquote -u $E/ak.pem -m $E/quote.msg -s $E/quote.sig -f $E/quote.pcrs -g sha256 -q $(cat $E/nonce.hex)
+```
+
+The guest's kernel, driver and tools are upstream releases; its init script and the device-tree
+overlay that gives it the TPM node are in [`examples/stock-guest/`](examples/stock-guest/),
+with the steps to reproduce. The transcript and quote files are in
+[`evidence/stock-guest/`](evidence/stock-guest/), and CI re-runs this check.
+
+Scope: one run, on aarch64. The quote is checked with stock tools, not with Signet's verifier,
+under the attestation key the guest printed in that run. The backend was swtpm on the build
+machine, so this guest had no `vtpmd`, sealed state or host chain. PCRs 0-10 are all zero
+because nothing was measured in that guest. A guest restart still needs the backend restarted,
+as [below](#scope).
 
 ## The chain
 
@@ -56,7 +86,7 @@ flowchart TB
 From a clone, with Python 3 and either Python's `cryptography` package or OpenSSL:
 
 ```bash
-for d in evidence/*/; do python3 host/verify_evidence.py verify "$d/bundle" --source "$PWD" $(head -n 1 "$d/pins.txt"); done
+for b in evidence/*/bundle; do python3 host/verify_evidence.py verify "$b" --source "$PWD" $(head -n 1 "${b%/bundle}/pins.txt"); done
 ```
 
 Each bundle prints `PASS`. No QNX, TPM, VM, SSH or network port is needed. The opening line of
@@ -101,6 +131,12 @@ python3 host/verify_evidence.py verify evidence/<name>/bundle --source "$PWD" $(
 | On the configured UEFI path, firmware measures the release EFI application (kernel and complete IFS) into PCR 4 before QNX starts; the host predicts PCR 4. A flipped kernel byte moves PCR 4 while PCRs 8-10 stay unchanged, the verifier rejects and the gate stays shut; restoring the byte recovers. | `bash host/demo.sh firmware-root` | `firmware-root` |
 
 The Hypervisor rows are verified on aarch64. The x86_64 Hypervisor path builds and has not been run.
+
+The stock guest has quote files rather than a bundle, and its check is the stock tool:
+
+| Claim | Run it on a VM | Check it from a clone |
+|---|---|---|
+| An unmodified Linux guest finds Signet's `qvm` TPM device with its own `tpm_tis` driver, and stock tpm2-tools in it make a quote that the stock `tpm2_checkquote` verifies. | [`examples/stock-guest/`](examples/stock-guest/README.md#reproduce-the-run) | `E=evidence/stock-guest; tpm2_checkquote -u $E/ak.pem -m $E/quote.msg -s $E/quote.sig -f $E/quote.pcrs -g sha256 -q $(cat $E/nonce.hex)` |
 
 The second line of each `pins.txt` records the SHA-256 of
 `git -c tar.umask=0002 archive --format=tar <commit>`, which anyone can recompute from the

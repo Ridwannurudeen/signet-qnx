@@ -1,0 +1,47 @@
+#!/bin/sh
+# Stock guest init: stock kernel driver, stock busybox, stock tpm2-tools. Prints the
+# kernel's own TPM lines, reads PCRs 0-10, creates an EK and AK, quotes with the nonce
+# given as stockguest.nonce=<64 lowercase hex> on the kernel command line, and prints
+# the artifacts as STOCK_ARTIFACT <name> <base64> lines.
+/bin/busybox --install -s /bin
+export PATH=/bin:/usr/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mount -t tmpfs tmpfs /tmp
+mount -t securityfs securityfs /sys/kernel/security
+fail() { echo "STOCK GUEST FAILED: $*"; poweroff -f; }
+echo "STOCK GUEST STARTED"
+uname -a
+echo "== kernel log, TPM lines"
+dmesg | grep -i -e tpm -e tis
+[ -c /dev/tpm0 ] || fail "no /dev/tpm0"
+[ -c /dev/tpmrm0 ] || fail "no /dev/tpmrm0"
+echo "== sysfs"
+for f in /sys/class/tpm/tpm0/tpm_version_major /sys/class/tpm/tpm0/device/description; do
+    [ -r "$f" ] && echo "$f: $(cat "$f")"
+done
+nonce=
+for word in $(cat /proc/cmdline); do
+    case "$word" in stockguest.nonce=*) nonce=${word#stockguest.nonce=} ;; esac
+done
+[ -n "$nonce" ] || nonce=73746f636b2d67756573742d64656661756c742d6e6f6e63652d303030303030
+case "$nonce" in *[!0-9a-f]*) fail "nonce must be lowercase hex" ;; esac
+[ "${#nonce}" -eq 64 ] || fail "nonce must be 32 bytes"
+echo "nonce: $nonce"
+export TPM2TOOLS_TCTI=device:/dev/tpmrm0
+cd /tmp
+tpm2_getcap properties-fixed | grep -A2 -e TPM2_PT_FAMILY_INDICATOR -e TPM2_PT_MANUFACTURER || fail getcap
+tpm2_pcrread sha256:0,1,2,3,4,5,6,7,8,9,10 || fail pcrread
+tpm2_createek -c ek.ctx -G rsa -u ek.pub > /dev/null || fail createek
+tpm2_createak -C ek.ctx -c ak.ctx -G rsa -g sha256 -s rsassa -u ak.pem -f pem -n ak.name > /dev/null || fail createak
+tpm2_quote -c ak.ctx -l sha256:0,1,2,3,4,5,6,7,8,9,10 -q "$nonce" -g sha256 \
+    -m quote.msg -s quote.sig -o quote.pcrs > /dev/null || fail quote
+printf '%s' "$nonce" > nonce.hex
+for name in ak.pem ak.name quote.msg quote.sig quote.pcrs nonce.hex; do
+    printf 'STOCK_ARTIFACT %s ' "$name"
+    base64 < "$name" | tr -d '\n'
+    printf '\n'
+done
+echo "STOCK GUEST QUOTE READY"
+poweroff -f

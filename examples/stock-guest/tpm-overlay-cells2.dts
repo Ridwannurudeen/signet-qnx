@@ -1,0 +1,11 @@
+/dts-v1/;
+/plugin/;
+/* qvm FDT overlay (fdt-merge-strategy overlay, the default): adds the TPM node for
+ * Signet's vdev tpm-tis at the location the guest configuration gives it. For a root
+ * node with #address-cells = <2> and #size-cells = <2>. No interrupts: the vdev has none. */
+&{/} {
+	tpm@21000000 {
+		compatible = "tcg,tpm-tis-mmio";
+		reg = <0x0 0x21000000 0x0 0x1000>;
+	};
+};
