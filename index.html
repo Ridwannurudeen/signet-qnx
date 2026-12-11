@@ -192,6 +192,7 @@ h1 {
 .n-detail { font: 400 13px var(--serif); fill: var(--ink-muted); }
 .n-tag { font: 500 11px var(--mono); letter-spacing: 0.08em; fill: var(--ink-muted); }
 .e-label { font: italic 400 12.5px var(--serif); fill: var(--ink-muted); }
+.n-detail .code, .e-label .code { font-family: var(--mono); font-style: normal; font-size: 12px; }
 .b-label { font: 500 10px var(--mono); letter-spacing: 0.08em; fill: var(--seal); }
 .spine { stroke: var(--rule-strong); stroke-width: 1.5; fill: none; }
 .trace, .bracket { stroke: var(--seal); stroke-width: 2.5; fill: none; stroke-linecap: butt; }
@@ -498,9 +499,9 @@ footer p { margin: 0; }
             <rect class="n-box" x="36" y="198" width="274" height="64"/>
             <text class="n-tag" x="300" y="214" text-anchor="end">HOST</text>
             <text class="n-title code" x="50" y="226">vtpmd</text>
-            <text class="n-detail" x="50" y="248">libtpms per guest, sealed to host PCRs</text>
+            <text class="n-detail" x="50" y="248"><tspan class="code">libtpms</tspan> per guest, sealed to host PCRs</text>
           </g>
-          <text class="e-label" x="50" y="282">Unix socket, mode 0600</text>
+          <text class="e-label" x="50" y="282">Unix socket, mode <tspan class="code">0600</tspan></text>
 
           <g>
             <rect class="n-box" x="36" y="292" width="274" height="64"/>
@@ -514,7 +515,7 @@ footer p { margin: 0; }
             <rect class="n-box guest" x="36" y="386" width="274" height="64"/>
             <text class="n-tag" x="300" y="402" text-anchor="end">GUEST</text>
             <text class="n-title" x="50" y="414">QNX guest</text>
-            <text class="n-detail" x="50" y="436">devc-tpm driver, /dev/tpm0</text>
+            <text class="n-detail" x="50" y="436"><tspan class="code">devc-tpm</tspan> driver, <tspan class="code">/dev/tpm0</tspan></text>
           </g>
           <text class="e-label" x="50" y="470">quotes</text>
 
