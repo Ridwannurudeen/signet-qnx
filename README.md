@@ -22,8 +22,7 @@ five are committed under [`evidence/`](evidence/):
 
 The guests are QNX 8.0 guests running Signet's own driver. The CI workflow verifies all five
 bundles and cross-checks every quote in them with the stock `tpm2_checkquote`, a tool Signet
-did not write. The suite passed 840 tests, with 4 skipped,
-in CI at `70ff94e`.
+did not write. The test suite: 840 passed, 4 skipped in CI at `70ff94e`.
 
 ## The chain
 
