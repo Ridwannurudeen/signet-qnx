@@ -244,6 +244,8 @@ controller has it, and a cold boot resets PCR 11.
 ## 5. What is excluded, and why
 
 `/proc/boot/procnto-smp-instr`, the kernel entry, is excluded by a `!` line in the manifest.
+Signet excludes the kernel entry to keep PCR 8 reproducible and tests kernel coverage
+separately on UEFI, where our one-byte change moved only PCR 4.
 On the configured UEFI paths, firmware measures the kernel instead (below); on the BIOS path
 the kernel is not covered. The rest of the boot image (startup, drivers, libraries, utilities,
 the boot script) is measured.

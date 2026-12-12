@@ -7,7 +7,7 @@ Signet combines a QNX 8.0 resource-manager driver, a QNX Hypervisor virtual devi
 per-guest TPM daemon in the QNX host. Its host-chain demonstration binds a QNX guest's boot
 evidence to the host's measured state.
 
-**[Watch the demonstration](FILM_URL) · [Verify the five bundles](#verify-in-one-minute-without-qnx) · [Write a QNX Hypervisor virtual device](markdown/write-qnx-hypervisor-virtual-device/write-qnx-hypervisor-virtual-device.md)**
+**[Watch the demonstration](FILM_URL) · [Verify all five bundles: `bash host/judge.sh`](#verify-in-one-minute-without-qnx) · [Write a QNX Hypervisor virtual device](markdown/write-qnx-hypervisor-virtual-device/write-qnx-hypervisor-virtual-device.md)**
 
 | Recorded host-chain demonstration | Guest | Host PCR 8 | Sealed guest state |
 |---|---|---|---|
@@ -114,12 +114,23 @@ Python's `cryptography` package or OpenSSL. A ZIP download is not enough: the ve
 the pinned source commit, `70ff94e`, from the clone's own Git objects and never fetches it.
 
 ```bash
-for b in evidence/*/bundle; do python3 host/verify_evidence.py verify "$b" --source "$PWD" $(head -n 1 "${b%/bundle}/pins.txt"); done
+bash host/judge.sh
 ```
 
-Each bundle prints `PASS`. No QNX, TPM, VM, SSH or network port is needed. The opening line of
-each `pins.txt` holds that bundle's pins: the source commit, the profile, and the hashes of the
-attestation key and the release reference.
+It verifies the five bundles `baseline`, `firmware-root`, `vtpm`, `host-chain` and
+`two-guest`, each under its expected profile, and prints `PASS` with the SHA-256 of that
+bundle's `pins.txt`. It checks every bundle and exits 1 if any is missing, carries another
+profile or fails, or if an unexpected bundle is present. No QNX, TPM, VM, SSH or network port
+is needed. The opening line of each `pins.txt` holds that bundle's pins: the source commit,
+the profile, and the hashes of the attestation key and the release reference. Compare the five
+printed digests with the ones published on the Devpost page and the project site.
+
+The command also writes `build/host-chain-report.json` and ends with what to open: load that
+file into `host/inspect.html` in a browser. The page should show the host-chain profile
+`PASS` at evidence level L2; the genuine host phase `PASS`; the tampered host phase `FAIL`, as
+intended, because the changed host fails the release reference on PCR 8, with
+`/data/vdev-tpm-tis.so` the one changed file; `NA` in both gate fields; and no restored phase,
+because the bundle holds no restored host quote.
 
 ## Scope
 
@@ -139,12 +150,13 @@ The remaining limits are listed under [Limits](#limits).
 | Criterion | Where to look |
 |---|---|
 | Technological Implementation | A `qvm` virtual device (`vdev/vdev-tpm-tis/`), a libtpms daemon in the QNX host with sealed, rollback-protected state (`vtpmd/`), a driver with TIS and CRB interfaces (`src/devc-tpm/`), and an offline verifier for five evidence profiles (`host/verify_evidence.py`). Five committed bundles, checked in CI |
-| Design | One command verifies every bundle without QNX ([above](#verify-in-one-minute-without-qnx)). The [chain](#the-chain) is one picture. The evidence inspector (`host/inspect.html`) draws a verifier report |
+| Design | One command, `bash host/judge.sh`, verifies all five bundles without QNX ([above](#verify-in-one-minute-without-qnx)). The [chain](#the-chain) is one picture. The evidence inspector (`host/inspect.html`) draws a verifier report |
 | Potential Impact | Each QNX guest on a consolidated board gets its own identity and its own proof, and the host-chain run binds that proof to the host's measured state. See [Impact](#impact) |
 | Innovation & AI Creativity | A TPM device for QNX Hypervisor guests, built on the Hypervisor's virtual-device interface, with a QNX guest's quote bound to the host's own measured boot in the host-chain run |
 
 Each claim below has a demonstration to run on a VM and one offline check over its committed
-bundle. The check is the same command in every row, run from a clone:
+bundle. `bash host/judge.sh` runs all five; to check one bundle on its own, run this from a
+clone:
 
 ```bash
 python3 host/verify_evidence.py verify evidence/<name>/bundle --source "$PWD" $(head -n 1 evidence/<name>/pins.txt)
@@ -319,9 +331,11 @@ Pass `--log-format 2` to `host/signet-verify` for these logs; the demo scripts a
 `host/verify_evidence.py` do.
 
 One exclusion is deliberate and documented: `/proc/boot/procnto-smp-instr`, the kernel
-entry. Signet's manifest does not measure it; on the configured UEFI paths, firmware's PCR 4
-measurement covers the kernel and the complete IFS instead. See `docs/measurement.md` for
-what this does and does not leave uncovered.
+entry, which Signet's manifest does not measure. Signet excludes the kernel entry to keep
+PCR 8 reproducible and tests kernel coverage separately on UEFI, where our one-byte change
+moved only PCR 4. On the configured UEFI paths, firmware's PCR 4 measurement covers the
+kernel and the complete IFS. See `docs/measurement.md` for what this does and does not leave
+uncovered.
 
 ## The demonstration
 
