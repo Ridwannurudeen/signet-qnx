@@ -493,6 +493,81 @@ footer p { margin: 0; }
   .facts div { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* Recorded verifier report */
+.report-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2rem;
+}
+@media (min-width: 60rem) {
+  .report-grid { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 4rem; align-items: start; }
+}
+.report-grid .intro { margin-bottom: 1.25rem; }
+.report-grid .facts { margin-bottom: 1.5rem; }
+@media (min-width: 40.01rem) {
+  .report-grid .facts div { grid-template-columns: 9.5rem minmax(0, 1fr); }
+}
+.report-grid .command { margin-top: 0.5rem; }
+.report-grid .command pre { margin: 0; font-size: 0.875rem; }
+.why { margin: 0 0 1.5rem; max-width: var(--measure); }
+.why p { margin: 0 0 0.75rem; }
+.report-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  color: var(--ink-muted);
+}
+.report-head .who { color: var(--ink); }
+.phase {
+  padding: 1.1rem 0 1rem;
+  border-bottom: 1px solid var(--rule);
+}
+.phase h3 { margin: 0 0 0.5rem; }
+.report-grid .phase .facts { margin-bottom: 0; }
+.phase h3 code { font-size: 0.9em; }
+.phase .facts div:first-child { border-top: 0; }
+.phase.absent h3 { color: var(--ink-muted); }
+.phase.absent p { margin: 0; color: var(--ink-muted); }
+.v {
+  font-family: var(--mono);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.v.PASS { color: #1e5b34; }
+.v.FAIL { color: var(--seal); }
+.v.NA { color: var(--ink-muted); }
+.diffs { margin: 0; padding: 0; list-style: none; }
+.diffs code { font-size: 0.8125rem; }
+.note { display: block; margin-top: 0.2rem; font-size: 0.8125rem; color: var(--ink-muted); }
+.own {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--rule);
+  font-size: 0.9375rem;
+}
+.own[hidden] { display: none; }
+.own p { margin: 0 0 0.75rem; color: var(--ink-muted); }
+.own label {
+  display: inline-block;
+  padding: 0.65rem 1rem;
+  border: 1px solid var(--rule-strong);
+  font: 0.875rem var(--mono);
+  cursor: pointer;
+  transition: background-color 160ms ease-out;
+}
+.own label:hover { background: var(--paper-raised); }
+.own input:focus-visible + label { outline: 2px solid var(--seal); outline-offset: 3px; }
+.own input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.own output { display: block; margin-top: 0.75rem; overflow-wrap: anywhere; }
+.own .err { color: var(--seal); }
+
 .vh {
   position: absolute;
   width: 1px; height: 1px;
@@ -682,6 +757,71 @@ footer p { margin: 0; }
     </div>
   </section>
 
+  <section id="report" aria-labelledby="report-h">
+    <div class="wrap report-grid">
+      <div>
+        <h2 id="report-h">Recorded verifier report&nbsp;· QEMU&nbsp;· software TPMs</h2>
+        <p class="intro">The host-chain report that <code>bash host/judge.sh</code> writes, shown as it was recorded. This view displays the verdicts Signet's verifier wrote into the file; it checks no quote or signature itself.</p>
+        <div class="why">
+          <p>The profile passes with a FAIL inside it because Signet's host-chain policy requires the changed host to fail the release reference on PCR 8, so that FAIL is the result the profile checks for. Both gate fields read NA because this bundle records no gate observations, and the refused and reopened guest state are recorded observations of the live run: the bundle holds no restored host quote.</p>
+        </div>
+        <dl class="facts">
+          <div><dt>Capture revision</dt><dd><a href="https://github.com/Ridwannurudeen/signet-qnx/commit/70ff94eddc6c026d791983a928f274bc253b3c7c"><code>70ff94e</code></a>, the report's <code>commit</code> field</dd></div>
+          <div><dt>Evidence</dt><dd>Level L2, class <code>recorded-local</code>, unsigned</dd></div>
+          <div><dt>Report file</dt><dd><a href="host-chain-report.json" download><code>host-chain-report.json</code></a>, 927 bytes</dd></div>
+          <div><dt>Its sha256</dt><dd><code>ef172baa15307a3880c8ee090cdcafe7722c40bd8ab2869aa4eb4b69863f9f6e</code></dd></div>
+        </dl>
+        <div class="command">
+          <div class="bar"><span>reproduce it, from a full clone</span><button class="copy" type="button" data-target="report-cmd" hidden>Copy</button></div>
+          <pre id="report-cmd">bash host/judge.sh</pre>
+        </div>
+        <p class="after">It writes <code>build/host-chain-report.json</code>; <code>host/inspect.html</code> in the repository renders the same file offline.</p>
+      </div>
+
+      <div>
+        <div class="report-head"><span class="who">Signet verifier report</span><span><code>signet-report-v1</code> · commit <code>70ff94e</code> · level L2</span></div>
+        <div id="report-view">
+          <div class="phase">
+            <h3>Profile <code>signet-vtpm-host-chain-v1</code></h3>
+            <dl class="facts">
+              <div><dt>Signet verifier</dt><dd><span class="v PASS">PASS</span></dd></div>
+              <div><dt>Evidence class</dt><dd><code>recorded-local</code></dd></div>
+            </dl>
+          </div>
+          <div class="phase">
+            <h3>Phase <code>genuine</code>, role host</h3>
+            <dl class="facts">
+              <div><dt>Signet verifier</dt><dd><span class="v PASS">PASS</span></dd></div>
+              <div><dt>PCRs quoted</dt><dd>8, 9, 10</dd></div>
+              <div><dt>Gate</dt><dd><span class="v NA">NA</span></dd></div>
+              <div><dt>Files that differ</dt><dd>None</dd></div>
+            </dl>
+          </div>
+          <div class="phase">
+            <h3>Phase <code>tampered</code>, role host</h3>
+            <dl class="facts">
+              <div><dt>Signet verifier</dt><dd><span class="v FAIL">FAIL</span>, as the profile requires: the changed host fails the release reference on PCR 8</dd></div>
+              <div><dt>PCRs quoted</dt><dd>8, 9, 10</dd></div>
+              <div><dt>Gate</dt><dd><span class="v NA">NA</span></dd></div>
+              <div><dt>Files that differ</dt><dd><ul class="diffs"><li><code>CHANGED PCR 8 /data/vdev-tpm-tis.so</code></li></ul><span class="note">A diagnostic from the measured event log, not attested.</span></dd></div>
+            </dl>
+          </div>
+          <div class="phase absent">
+            <h3>No restored phase</h3>
+            <p>The report and the bundle hold no restored host quote. The restored host's matching event log and the reopened state are the live run's observations, state 3 above.</p>
+          </div>
+        </div>
+        <div class="own" id="own" hidden>
+          <p>Load the report your own run wrote. It is read in this browser and sent nowhere.</p>
+          <input type="file" id="own-pick" accept=".json,application/json">
+          <label for="own-pick">Choose a report file</label>
+          <output id="own-status" aria-live="polite"></output>
+          <div id="own-view"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section aria-labelledby="claims-h">
     <div class="wrap">
       <h2 id="claims-h">Three runs, three separate claims</h2>
@@ -834,6 +974,99 @@ EOF</pre>
         state.classList.toggle('is-on', state.id === 'state-' + pick.dataset.state);
       });
     });
+  });
+})();
+(function () {
+  var RECORDED = 'ef172baa15307a3880c8ee090cdcafe7722c40bd8ab2869aa4eb4b69863f9f6e';
+  var box = document.getElementById('own');
+  var status = document.getElementById('own-status');
+  var view = document.getElementById('own-view');
+  if (!window.FileReader) return;
+  box.hidden = false;
+
+  function el(tag, text, cls) {
+    var e = document.createElement(tag);
+    if (text !== undefined) e.textContent = String(text);
+    if (cls) e.className = cls;
+    return e;
+  }
+  function arr(x) { return Array.isArray(x) ? x : []; }
+  function verdict(v) {
+    var s = (v === undefined || v === null || v === '') ? 'NA' : String(v);
+    return el('span', s, 'v ' + s.replace(/[^A-Za-z]/g, ''));
+  }
+  function facts(rows) {
+    var dl = el('dl', undefined, 'facts');
+    rows.forEach(function (r) {
+      var div = el('div');
+      div.appendChild(el('dt', r[0]));
+      var dd = el('dd');
+      if (r[1] && r[1].nodeType) dd.appendChild(r[1]); else dd.textContent = String(r[1]);
+      div.appendChild(dd);
+      dl.appendChild(div);
+    });
+    return dl;
+  }
+  function block(title, code, rest, rows) {
+    var div = el('div', undefined, 'phase');
+    var h = el('h3', title + ' ');
+    h.appendChild(el('code', code));
+    if (rest) h.appendChild(document.createTextNode(rest));
+    div.appendChild(h);
+    div.appendChild(facts(rows));
+    return div;
+  }
+  function diffs(list) {
+    if (!list.length) return 'None';
+    var ul = el('ul', undefined, 'diffs');
+    list.forEach(function (d) { ul.appendChild(el('li')).appendChild(el('code', d.status + ' PCR ' + d.pcr + ' ' + d.path)); });
+    return ul;
+  }
+  function render(r) {
+    if (!r || r.schema !== 'signet-report-v1') throw new Error('this is not a signet-report-v1 file');
+    var frag = document.createDocumentFragment();
+    frag.appendChild(el('div', 'commit ' + (r.commit || 'unknown').slice(0, 7) + ' · level ' + (r.evidence_level || 'unknown'), 'report-head'));
+    arr(r.profiles).forEach(function (p) {
+      frag.appendChild(block('Profile', String(p.profile), '', [['Signet verifier', verdict(p.verdict)], ['Evidence class', String(p.evidence_class || 'unknown')]]));
+      arr(p.phases).forEach(function (ph) {
+        frag.appendChild(block('Phase', String(ph.name), ', role ' + ph.role, [
+          ['Signet verifier', verdict(ph.verdict)],
+          ['PCRs quoted', arr(ph.pcrs).join(', ')],
+          ['Gate', verdict(ph.gate)],
+          ['Files that differ', diffs(arr(ph.file_diffs))]
+        ]));
+      });
+      arr(p.state_checks).forEach(function (c) {
+        frag.appendChild(block('State check', String(c.name), '', [['Signet verifier', verdict(c.verdict)], ['Detail', String(c.detail || '')]]));
+      });
+    });
+    return frag;
+  }
+  function hex(buf) {
+    return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+  document.getElementById('own-pick').addEventListener('change', function (e) {
+    var f = e.target.files[0];
+    if (!f) return;
+    var rd = new FileReader();
+    rd.onload = function () {
+      view.textContent = '';
+      status.className = '';
+      try {
+        view.appendChild(render(JSON.parse(new TextDecoder().decode(rd.result))));
+      } catch (err) {
+        status.className = 'err';
+        status.textContent = 'Cannot show ' + f.name + ': ' + err.message + '.';
+        return;
+      }
+      status.textContent = f.name + ', shown below.';
+      if (!(window.crypto && crypto.subtle)) return;
+      crypto.subtle.digest('SHA-256', rd.result).then(function (d) {
+        var h = hex(d);
+        status.textContent = f.name + ', sha256 ' + h + (h === RECORDED ? ': the same bytes as the recorded report.' : ': not the recorded report\'s bytes.') + ' Shown below.';
+      });
+    };
+    rd.readAsArrayBuffer(f);
   });
 })();
 (function () {
