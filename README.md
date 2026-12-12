@@ -7,7 +7,7 @@ Signet combines a QNX 8.0 resource-manager driver, a QNX Hypervisor virtual devi
 per-guest TPM daemon in the QNX host. Its host-chain demonstration binds a QNX guest's boot
 evidence to the host's measured state.
 
-**[Watch the demonstration](FILM_URL) · [Verify all five bundles: `bash host/judge.sh`](#verify-in-one-minute-without-qnx) · [Write a QNX Hypervisor virtual device](markdown/write-qnx-hypervisor-virtual-device/write-qnx-hypervisor-virtual-device.md)**
+**[Watch the demonstration](https://youtu.be/VgZJhJIRk9I) · [Verify all five bundles: `bash host/judge.sh`](#verify-in-one-minute-without-qnx) · [Write a QNX Hypervisor virtual device](markdown/write-qnx-hypervisor-virtual-device/write-qnx-hypervisor-virtual-device.md)**
 
 | Recorded host-chain demonstration | Guest | Host PCR 8 | Sealed guest state |
 |---|---|---|---|
