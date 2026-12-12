@@ -1,10 +1,32 @@
 # Signet: a virtual TPM for QNX Hypervisor guests
 
-**Every QNX guest under the QNX Hypervisor gets its own TPM 2.0, with its quote chained to the host's own measured boot; an unmodified Linux guest finds the same TPM with its own driver.**
-Under it, the same driver gives bare QNX 8.0 a `/dev/tpm0`, with a measured boot, a remote
-quote and a key that unseals only on the release it was built for.
+**The guest never changed. Its sealed TPM state refused to open because a measured file on
+the host beneath it changed.**
 
-A stock tool verifies the Linux guest's quote.
+Signet combines a QNX 8.0 resource-manager driver, a QNX Hypervisor virtual device and a
+per-guest TPM daemon in the QNX host. Its host-chain demonstration binds a QNX guest's boot
+evidence to the host's measured state.
+
+**[Watch the demonstration](FILM_URL) · [Verify the five bundles](#verify-in-one-minute-without-qnx) · [Build a virtual device](markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md)**
+
+| Recorded host-chain demonstration | Guest | Host PCR 8 | Sealed guest state |
+|---|---|---|---|
+| Approved host | Unchanged | Matches the release reference (signed host quote) | Opens |
+| One measured host file changed, `/data/vdev-tpm-tis.so` | Unchanged | Moved, and only that file's entry changed (a second signed host quote) | Refused: `vtpmd: host key unseal failed rc=0x99d` |
+| Original file restored | Unchanged | Event log identical to the approved host's | Opens again |
+
+One run, in QEMU on emulated aarch64 with software TPMs, at `70ff94e`; the host reboots
+between the three states. The two host quotes, and the guest quote both of them bind, are in
+[`evidence/host-chain/`](evidence/host-chain/) and pass the offline verifier. The sealed-state
+outcomes and the restored host's event log are checks that `host/vtpm-host-chain.sh` requires
+in the live run; they are recorded observations, not part of the bundle. The
+[evidence guide](docs/EVIDENCE.md#host-chain-exports) sets out what the bundle does and does
+not establish, and [Scope](#scope) lists the limits.
+
+Under the Hypervisor device, the same driver gives bare QNX 8.0 a `/dev/tpm0`, with a measured
+boot, a remote quote and a key that unseals only on the release it was built for. A Linux
+guest with an upstream kernel, driver and tools finds the same virtual TPM with its own driver,
+and a stock tool verifies its quote.
 
 It is an entry in the QNX Global Hackathon 2026, Low-level Software category: a device driver
 built as a resource manager, and a Hypervisor virtual device.
@@ -28,7 +50,8 @@ workflow verifies all five bundles and cross-checks every quote in them with the
 
 ## A stock guest
 
-An unmodified Linux 7.3.8 guest booted under the QNX Hypervisor on aarch64 with Signet's
+A Linux 7.3.8 guest with an upstream kernel, driver and tools booted under the QNX
+Hypervisor on aarch64 with Signet's
 `vdev tpm-tis`, the device code at `70ff94e`. Its own kernel reported:
 
 ```
@@ -83,7 +106,10 @@ flowchart TB
 
 ## Verify in one minute, without QNX
 
-From a clone, with Python 3 and either Python's `cryptography` package or OpenSSL:
+From a full, non-shallow `git clone`, with Python 3.12, a Git that passes the verifier's offline
+capability check ([prerequisites](docs/EVIDENCE.md#trust-and-prerequisites)), and either
+Python's `cryptography` package or OpenSSL. A ZIP download is not enough: the verifier reads
+the pinned source commit, `70ff94e`, from the clone's own Git objects and never fetches it.
 
 ```bash
 for b in evidence/*/bundle; do python3 host/verify_evidence.py verify "$b" --source "$PWD" $(head -n 1 "${b%/bundle}/pins.txt"); done
@@ -112,8 +138,8 @@ The remaining limits are listed under [Limits](#limits).
 |---|---|
 | Technological Implementation | A `qvm` virtual device (`vdev/vdev-tpm-tis/`), a libtpms daemon in the QNX host with sealed, rollback-protected state (`vtpmd/`), a driver with TIS and CRB interfaces (`src/devc-tpm/`), and an offline verifier for five evidence profiles (`host/verify_evidence.py`). Five committed bundles, checked in CI |
 | Design | One command verifies every bundle without QNX ([above](#verify-in-one-minute-without-qnx)). The [chain](#the-chain) is one picture. The evidence inspector (`host/inspect.html`) draws a verifier report |
-| Potential Impact | Each QNX guest on a consolidated board gets its own identity and its own proof, chained to the host. See [Impact](#impact) |
-| Innovation & AI Creativity | A TPM device for QNX Hypervisor guests, built on the Hypervisor's virtual-device interface, with each QNX guest's quote bound to the host's own measured boot |
+| Potential Impact | Each QNX guest on a consolidated board gets its own identity and its own proof, and the host-chain run binds that proof to the host's measured state. See [Impact](#impact) |
+| Innovation & AI Creativity | A TPM device for QNX Hypervisor guests, built on the Hypervisor's virtual-device interface, with a QNX guest's quote bound to the host's own measured boot in the host-chain run |
 
 Each claim below has a demonstration to run on a VM and one offline check over its committed
 bundle. The check is the same command in every row, run from a clone:
@@ -127,7 +153,7 @@ python3 host/verify_evidence.py verify evidence/<name>/bundle --source "$PWD" $(
 | A QNX Hypervisor guest runs Signet's driver through Signet's `qvm` TPM device, backed by `vtpmd` running in the QNX host, with state sealed to the host TPM. | `SIGNET_STAGE2=1 bash host/demo-vtpm.sh` | `vtpm` |
 | The QNX host measures its own boot into its TPM, and that host quote is bound to the guest quote of the same run; the guest state refuses to open on a changed host. | `SIGNET_STAGE2=1 SIGNET_HOST_CHAIN=1 bash host/demo-vtpm.sh` | `host-chain` |
 | Two Hypervisor guests each attest under their own attestation key, nonce and reference. | `SIGNET_STAGE2=1 SIGNET_TWO_GUEST=1 bash host/demo-vtpm.sh` | `two-guest` |
-| Signet's TPM resource manager and device TCTI measure selected files into PCRs 8/9/10; a host verifier replays the log, checks the signed quote over a nonce, and rejects a changed PCR 9 so the gate refuses to unseal the key. | `bash host/demo.sh all` | `baseline` |
+| Signet's TPM resource manager and device TCTI measure selected files into PCRs 8/9/10; a host verifier replays the log, checks the signed quote over a nonce, and rejects a changed PCR 9. Separately, on the guest, the gate's sealing policy refuses to unseal the key when PCR 9 differs. | `bash host/demo.sh all` | `baseline` |
 | On the configured UEFI path, firmware measures the release EFI application (kernel and complete IFS) into PCR 4 before QNX starts; the host predicts PCR 4. A flipped kernel byte moves PCR 4 while PCRs 8-10 stay unchanged, the verifier rejects and the gate stays shut; restoring the byte recovers. | `bash host/demo.sh firmware-root` | `firmware-root` |
 
 The Hypervisor rows are verified on aarch64. The x86_64 Hypervisor path builds and has not been run.
@@ -136,7 +162,7 @@ The stock guest has quote files rather than a bundle, and its check is the stock
 
 | Claim | Run it on a VM | Check it from a clone |
 |---|---|---|
-| An unmodified Linux guest finds Signet's `qvm` TPM device with its own `tpm_tis` driver, and stock tpm2-tools in it make a quote that the stock `tpm2_checkquote` verifies. | [`examples/stock-guest/`](examples/stock-guest/README.md#reproduce-the-run) | `E=evidence/stock-guest; tpm2_checkquote -u $E/ak.pem -m $E/quote.msg -s $E/quote.sig -f $E/quote.pcrs -g sha256 -q $(cat $E/nonce.hex)` |
+| A Linux guest with an upstream kernel, driver and tools finds Signet's `qvm` TPM device with its own `tpm_tis` driver, and stock tpm2-tools in it make a quote that the stock `tpm2_checkquote` verifies. | [`examples/stock-guest/`](examples/stock-guest/README.md#reproduce-the-run) | `E=evidence/stock-guest; tpm2_checkquote -u $E/ak.pem -m $E/quote.msg -s $E/quote.sig -f $E/quote.pcrs -g sha256 -q $(cat $E/nonce.hex)` |
 
 The second line of each `pins.txt` records the SHA-256 of
 `git -c tar.umask=0002 archive --format=tar <commit>`, which anyone can recompute from the
@@ -403,8 +429,9 @@ other domains, consolidated on one system-on-chip under a hypervisor.
 [ACRN's design notes](https://projectacrn.github.io/latest/developer-guides/hld/hld-security.html)
 describe that consolidation, with a software TPM for each guest. Each guest then needs its own
 identity and its own proof of what it booted, and a verifier needs to know that the guest's
-proof came from a host that is itself unmodified. Signet gives each QNX guest under the QNX
-Hypervisor that identity and that proof, chained to the host's own measured boot.
+proof came from a host whose measured files match the release reference. Signet gives each QNX
+guest under the QNX Hypervisor that identity and that proof, and its host-chain run binds the
+proof to the host's own measured boot.
 
 The users are the teams that build consolidated boards on the QNX Hypervisor and the
 back-end services that must decide whether to trust each guest: before an update is installed,
