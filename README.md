@@ -62,7 +62,8 @@ tpm_tis 21000000.tpm: 2.0 TPM (vendor-id 0x1234, device-id 0x1, rev-id 0)
 ```
 
 Stock tpm2-tools in the guest read PCRs 0-10 and quoted them over a nonce the build machine
-chose. The stock `tpm2_checkquote` verifies that quote, from a clone:
+chose. The stock `tpm2_checkquote` verifies that quote, from a clone. It comes in the
+`tpm2-tools` package (on Debian or Ubuntu: `sudo apt-get install tpm2-tools`):
 
 ```bash
 E=evidence/stock-guest
@@ -446,7 +447,11 @@ not authenticate a bundle.
   kernel loader by default. Its opt-in UEFI wrapper requires the configured EL1 QEMU
   profile and adds firmware PCR 4; see `docs/BUILD.md` for the firmware and boot settings.
 - We publish no timing or evaluation of QNX software. The host suite is
-  `python -m pytest tests/`; without the QNX SDP environment some tests skip. QEMU is not
+  `python -m pytest tests/`; without the QNX SDP environment some tests skip. It needs pytest
+  and Python's `cryptography` package (on Debian or Ubuntu:
+  `sudo apt-get install python3-pytest python3-cryptography`; or in a venv:
+  `python3 -m pip install pytest cryptography`), with a C compiler, Git and OpenSSL on the
+  PATH. QEMU is not
   real-time evidence.
 
 ## Impact
