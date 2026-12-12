@@ -434,6 +434,7 @@ footer p { margin: 0; }
   font-family: var(--mono);
   font-size: 0.875rem;
 }
+.states[hidden] { display: none; }
 .state-pick {
   padding: 0.65rem 1rem;
   background: transparent;
@@ -481,6 +482,8 @@ footer p { margin: 0; }
 .facts code { font-size: 0.8125rem; }
 .outcome-open { color: #1e5b34; font-weight: 600; }
 .outcome-refused { color: var(--seal); font-weight: 600; }
+.facts .decision dd { font-weight: 600; }
+.facts .decision small { font-size: 0.8125rem; }
 .kind { margin: 0.75rem 0 0; font-size: 0.875rem; color: var(--ink-muted); }
 .js-states .state:not(.is-on) { display: none; }
 .state + .state { margin-top: 1.5rem; }
@@ -525,7 +528,7 @@ footer p { margin: 0; }
       <div>
         <h1>A TPM for every guest. A host chain for QNX guests.</h1>
         <p class="lede"><strong>Each QNX Hypervisor guest gets its own TPM 2.0. In the host-chain run, the host's quote over its own measured boot binds a QNX guest's quote; a Linux guest with an upstream kernel finds Signet's virtual TPM device with its own driver.</strong></p>
-        <p class="sub">Signet is a <code>qvm</code> virtual device and a host daemon for the QNX Hypervisor. Under it, the same driver gives bare QNX 8.0 a <code>/dev/tpm0</code>.</p>
+        <p class="sub">Signet is a <code>qvm</code> virtual device and a host daemon for the QNX Hypervisor. Without the Hypervisor, the same driver gives bare QNX 8.0 a <code>/dev/tpm0</code>.</p>
         <div class="actions">
           <a class="button" href="#host-change">See the host change</a>
           <a href="#verify">Verify it without QNX</a>
@@ -616,7 +619,7 @@ footer p { margin: 0; }
             <rect class="stop-on" style="--i:6" x="14" y="606" width="8" height="8"/>
           </g>
         </svg>
-        <figcaption>The <code>host-chain</code> run, top to bottom. The offline verifier, <code>host/verify_evidence.py</code>, checks both quotes; the stock <code>tpm2_checkquote</code> checks them again.</figcaption>
+        <figcaption>The <code>host-chain</code> run, top to bottom. The offline verifier, <code>host/verify_evidence.py</code>, checks the guest quote and both host quotes; the stock <code>tpm2_checkquote</code> checks them again.</figcaption>
       </figure>
     </div>
   </div>
@@ -645,6 +648,7 @@ footer p { margin: 0; }
               <div><dt>Measured host file</dt><dd><code>/data/vdev-tpm-tis.so</code>, digest <code>24bef9b380e8eabb…</code></dd></div>
               <div><dt>Host PCR 8</dt><dd><code>92a02ad8ce432b4f…</code>, matches the release reference</dd></div>
               <div><dt>Sealed guest state</dt><dd class="outcome-open">Opens</dd></div>
+              <div class="decision"><dt>Release decision <small>(illustrative)</small></dt><dd>Approve</dd></div>
             </dl>
             <p class="kind">The host quote is signed and in the bundle (<a href="https://github.com/Ridwannurudeen/signet-qnx/tree/master/evidence/host-chain/bundle/genuine">genuine/</a>); the offline verifier checks it against the release reference. The guest ran on this host with its state sealed to the host PCRs.</p>
           </article>
@@ -655,6 +659,7 @@ footer p { margin: 0; }
               <div><dt>Measured host file</dt><dd><code>/data/vdev-tpm-tis.so</code>, digest <code>4227f962520dc556…</code></dd></div>
               <div><dt>Host PCR 8</dt><dd><code>715c91e342c16c5d…</code>, moved; only that file's entry changed</dd></div>
               <div><dt>Sealed guest state</dt><dd class="outcome-refused">Refused: <code>vtpmd: host key unseal failed rc=0x99d</code></dd></div>
+              <div class="decision"><dt>Release decision <small>(illustrative)</small></dt><dd>Hold</dd></div>
             </dl>
             <p class="kind">A second signed host quote, over a new nonce, is in the bundle (<a href="https://github.com/Ridwannurudeen/signet-qnx/tree/master/evidence/host-chain/bundle/tampered">tampered/</a>); the verifier rejects it on PCR 8. The refusal is the live run's recorded observation, which its script requires; it is not in the bundle.</p>
           </article>
@@ -665,11 +670,13 @@ footer p { margin: 0; }
               <div><dt>Measured host file</dt><dd><code>/data/vdev-tpm-tis.so</code>, the original bytes</dd></div>
               <div><dt>Host event log</dt><dd>Identical to the approved host's</dd></div>
               <div><dt>Sealed guest state</dt><dd class="outcome-open">Opens again</dd></div>
+              <div class="decision"><dt>Release decision <small>(illustrative)</small></dt><dd>Approve after restoration</dd></div>
             </dl>
             <p class="kind">The live run compared the logs and reopened the state; the bundle holds no third host quote.</p>
           </article>
         </div>
       </div>
+      <p class="caveat">The release decisions are illustrative: what an operator could decide from each state. They are not part of the recorded run or the bundle.</p>
       <p class="caveat">What the bundle does and does not establish: <a href="https://github.com/Ridwannurudeen/signet-qnx/blob/master/docs/EVIDENCE.md#host-chain-exports">the evidence guide, host-chain exports</a>.</p>
     </div>
   </section>
@@ -775,7 +782,7 @@ done</pre>
       <ul class="links">
         <li><a href="https://github.com/Ridwannurudeen/signet-qnx"><span class="t">Repository</span><span class="d">Driver, virtual device, daemon, verifier and every bundle.</span><span class="p">Ridwannurudeen/signet-qnx</span></a></li>
         <li><a href="https://github.com/Ridwannurudeen/signet-qnx/releases"><span class="t">Releases</span><span class="d">The repository's releases page on GitHub.</span><span class="p">/releases</span></a></li>
-        <li><a href="https://github.com/Ridwannurudeen/signet-qnx/blob/master/markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md"><span class="t">Codelab</span><span class="d">Give a QNX Hypervisor 8.0 guest a virtual TPM: write a <code>qvm</code> virtual device.</span><span class="p">markdown/signet-hypervisor-vtpm-vdev/</span></a></li>
+        <li><a href="https://github.com/Ridwannurudeen/signet-qnx/blob/master/markdown/write-qnx-hypervisor-virtual-device/write-qnx-hypervisor-virtual-device.md"><span class="t">Codelab</span><span class="d">Write a QNX Hypervisor virtual device: the tutorial submitted to <code>qnx/codelabs</code>, pinned to <code>2f5ed85</code>.</span><span class="p">markdown/write-qnx-hypervisor-virtual-device/</span></a></li>
         <li><a href="FILM_URL"><span class="t">Film</span><span class="d">The demonstration film: the host change, the stock guest and the offline check.</span><span class="p">YouTube</span></a></li>
       </ul>
     </div>
@@ -785,7 +792,7 @@ done</pre>
 <footer>
   <div class="wrap">
     <p>MIT licence</p>
-    <p>Source revision <a href="https://github.com/Ridwannurudeen/signet-qnx/commit/71849ae">71849ae</a> · codelab pin <a href="https://github.com/Ridwannurudeen/signet-qnx/commit/2f5ed85">2f5ed85</a> · evidence captured at <a href="https://github.com/Ridwannurudeen/signet-qnx/commit/70ff94e">70ff94e</a></p>
+    <p>Source revision <a href="https://github.com/Ridwannurudeen/signet-qnx/commit/64046e7">64046e7</a> · codelab pin <a href="https://github.com/Ridwannurudeen/signet-qnx/commit/2f5ed85">2f5ed85</a> · evidence captured at <a href="https://github.com/Ridwannurudeen/signet-qnx/commit/70ff94e">70ff94e</a></p>
   </div>
 </footer>
 
