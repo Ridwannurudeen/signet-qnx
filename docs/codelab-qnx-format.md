@@ -1,9 +1,12 @@
 # Signet codelabs (QNX Codelabs format)
 
-Two codelab entries in the QNX Codelabs format:
+Codelab entries in the QNX Codelabs format:
 
+- [Write a QNX Hypervisor virtual device](../markdown/write-qnx-hypervisor-virtual-device/write-qnx-hypervisor-virtual-device.md),
+  the tutorial submitted to `qnx/codelabs`, pinned to `2f5ed85`
 - [TPM measured boot on QNX](../markdown/signet-tpm-measured-boot/signet-tpm-measured-boot.md)
-- [Give a QNX Hypervisor 8.0 guest a virtual TPM](../markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md)
+- Earlier virtual-device walkthrough, pinned to `d76cb3f`:
+  [Give a QNX Hypervisor 8.0 guest a virtual TPM](../markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md)
 
 The measured-boot codelab follows the Signet source tree it ships in. Its default BIOS path
 was walked in QEMU on an earlier commit; the commands changed since are checked against this

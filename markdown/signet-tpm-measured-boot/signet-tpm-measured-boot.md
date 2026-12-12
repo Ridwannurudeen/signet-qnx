@@ -925,8 +925,9 @@ virtual-device add-ons, an ARM QEMU with TCG virtualization support and a dedica
 stopped VM allocation, and they are separate from this walkthrough.
 
 The only claim this optional path supports is that a QNX Hypervisor guest runs Signet's
-driver through our `qvm` TPM device, backed by a software TPM outside the QNX host. This
-tutorial asserts nothing beyond that sentence for the hypervisor path. Per the source
+driver through our `qvm` TPM device, backed by a software TPM. The linked aarch64 lab uses
+Stage 2, with libtpms in `vtpmd` inside the QNX host. Stage 1 uses an external software TPM.
+This tutorial asserts nothing beyond that for the hypervisor path. Per the source
 checkout's [hypervisor notes](../../docs/VTPM.md), runtime on x86_64 Hypervisor hosts and
 physical TPM transport are unverified.
 

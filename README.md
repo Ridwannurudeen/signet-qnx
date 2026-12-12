@@ -7,7 +7,7 @@ Signet combines a QNX 8.0 resource-manager driver, a QNX Hypervisor virtual devi
 per-guest TPM daemon in the QNX host. Its host-chain demonstration binds a QNX guest's boot
 evidence to the host's measured state.
 
-**[Watch the demonstration](FILM_URL) · [Verify the five bundles](#verify-in-one-minute-without-qnx) · [Build a virtual device](markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md)**
+**[Watch the demonstration](FILM_URL) · [Verify the five bundles](#verify-in-one-minute-without-qnx) · [Write a QNX Hypervisor virtual device](markdown/write-qnx-hypervisor-virtual-device/write-qnx-hypervisor-virtual-device.md)**
 
 | Recorded host-chain demonstration | Guest | Host PCR 8 | Sealed guest state |
 |---|---|---|---|
@@ -16,14 +16,16 @@ evidence to the host's measured state.
 | Original file restored | Unchanged | Event log identical to the approved host's | Opens again |
 
 One run, in QEMU on emulated aarch64 with software TPMs, at `70ff94e`; the host reboots
-between the three states. The two host quotes, and the guest quote both of them bind, are in
-[`evidence/host-chain/`](evidence/host-chain/) and pass the offline verifier. The sealed-state
-outcomes and the restored host's event log are checks that `host/vtpm-host-chain.sh` requires
-in the live run; they are recorded observations, not part of the bundle. The
+between the three states. The offline verifier checks all three quotes in
+[`evidence/host-chain/`](evidence/host-chain/): the guest quote both host quotes bind, and the
+two host quotes. The genuine host matches the release reference, while the changed host must
+fail that comparison on PCR 8. Sealed-state outcomes and the restored host's matching event
+log are observations required by the live demonstration (`host/vtpm-host-chain.sh`), not
+part of the bundle. The
 [evidence guide](docs/EVIDENCE.md#host-chain-exports) sets out what the bundle does and does
 not establish, and [Scope](#scope) lists the limits.
 
-Under the Hypervisor device, the same driver gives bare QNX 8.0 a `/dev/tpm0`, with a measured
+Without the Hypervisor, the same driver gives bare QNX 8.0 a `/dev/tpm0`, with a measured
 boot, a remote quote and a key that unseals only on the release it was built for. A Linux
 guest with an upstream kernel, driver and tools finds Signet's virtual TPM device with its own driver,
 and a stock tool verifies its quote.
@@ -169,10 +171,13 @@ The second line of each `pins.txt` records the SHA-256 of
 repository; the explicit `tar.umask=0002` makes the digest independent of a reader's
 `tar.umask` setting.
 
-What the virtual-TPM bundles show is internal consistency: each quote verifies under the
-attestation key the guest created in that run, over a nonce generated on the host for that
-capture and built into the guest image, and its PCRs equal the host's prediction from the built
-image. That the run took place rests on the maintainers' recorded run. The two-guest bundle
+What the virtual-TPM bundles show is internal consistency. Guest and host signatures verify
+under their respective run keys. Genuine measurements, and the `vtpm` bundle's restored guest,
+match the applicable release references. The changed guest differs at PCR 9 and the changed
+host at PCR 8. The `vtpm` and `two-guest` guest quotes answer a nonce generated on the host for
+that capture and built into the guest image. Both host quotes bind the same signed guest
+quote; that quote's nonce is read from the quote itself, so the bundle cannot independently
+check the guest's challenge. That the run took place rests on the maintainers' recorded run. The two-guest bundle
 holds each guest's verified quote; that the guests ran at the same time is shown by the live
 log of `host/vtpm-two-guest.sh`, not by the bundle ([evidence guide](docs/EVIDENCE.md#profile-checks)).
 
@@ -338,9 +343,12 @@ same firmware-root workflow through the ARM EFI wrapper.
 ## Build and run
 
 Requirements, image build, the demo and troubleshooting: `docs/BUILD.md`.
-The step-by-step tutorial: `docs/codelab.md`. Two codelabs in the QNX Codelabs format:
-[a virtual TPM device for QNX Hypervisor guests](markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md) and
+The step-by-step tutorial: `docs/codelab.md`. Codelabs in the QNX Codelabs format:
+[Write a QNX Hypervisor virtual device](markdown/write-qnx-hypervisor-virtual-device/write-qnx-hypervisor-virtual-device.md),
+the tutorial submitted to `qnx/codelabs`, pinned to `2f5ed85`, and
 [TPM measured boot on QNX](markdown/signet-tpm-measured-boot/signet-tpm-measured-boot.md).
+Earlier virtual-device walkthrough, pinned to `d76cb3f`:
+[Give a QNX Hypervisor 8.0 guest a virtual TPM](markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md).
 
 ## How the evidence check works
 
@@ -363,7 +371,9 @@ hashed into its extended digest and so is covered by the signed quote. Gate line
 re-forged under a new key passes against pins taken from that bundle, so the pins must come
 from the maintainers' published `pins.txt`, the one committed beside each bundle, not from the
 bundle. [Capture instructions and format](docs/EVIDENCE.md)
-name the exact commands and pins; `host/capture-evidence.sh` produces each bundle on a VM.
+name the exact commands and pins. `host/capture-evidence.sh` produces baseline, firmware-root
+and vtpm. `host/verify-host-chain.sh` and `host/verify-two-guest.sh` package the other two live
+runs.
 
 Gate logs are recorded local evidence generated from the operator's serial log, not remote
 attestation proof: gate observations are unauthenticated, synthetic test bundles are labeled

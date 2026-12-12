@@ -9,7 +9,7 @@ the result does and does not prove.
 |---|---|---|
 | 0-7 | firmware | the platform's own values; Signet never extends them |
 | 4 | firmware | on the configured UEFI paths, the EFI application containing the kernel and complete IFS; included in the quote and seal |
-| 8 | Signet | the boot image: every regular file in `/proc/boot`, by name |
+| 8 | Signet | the boot image: selected files in `/proc/boot`, by name, excluding `/proc/boot/procnto-smp-instr` (section 5) |
 | 9 | Signet | the code that holds and uses the TPM: driver, TCTI, broker modules, the SDP TSS libraries, measurement, gate, controller |
 | 10 | Signet | configuration and policy: the manifest, the broker config, the boot script; with `SIGNET_SECPOL=secure`, the compiled policy |
 | 11 | Signet gate | the boot window: zero until `signet-gate` releases the key, then extended once (section 4). Sealed to as zero; never quoted |
@@ -197,7 +197,7 @@ reference. `--efi` explicitly adds PCR 4 to the selection.
 
 Legacy references retain the previous release's raw format: 32 bytes per PCR in ascending
 order, starting at PCR 8. Thus 96 bytes mean 8,9,10 and 128 bytes without `--efi` mean 8,9,10,11.
-The event log can measure any PCRs from 8 through 15. For a sparse selection, pass the
+The measurement manifest accepts PCRs 8-10 and 12-15. PCR 11 is reserved for the gate. For a sparse selection, pass the
 same explicit `--pcrs-selection` to `reference` and `verify`, for example `8,10,15`, or
 `4,15` with `--efi`. The selected PCRs must match the log and firmware input, and the
 quote must carry that exact SHA-256 selection.
