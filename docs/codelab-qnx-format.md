@@ -11,10 +11,12 @@ Codelab entries in the QNX Codelabs format:
 The measured-boot codelab follows the Signet source tree it ships in. Its default BIOS path
 was walked in QEMU on an earlier commit; the commands changed since are checked against this
 tree's scripts by `tests/test_codelab_host_preparation.py` but have not been walked again in
-full, and its optional firmware section has not been walked. The vdev codelab pins the
-implementation commit for the revised guest startup in its setup section. The earlier
-walkthrough is not evidence that the revised walkthrough was repeated in full.
-The vdev codelab is marked published, dated 2026-12-11, with a duration on each step. The
-measured-boot codelab is a draft and has no publication date yet.
+full, and its optional firmware section has not been walked. The earlier virtual-device
+walkthrough pins the implementation commit for the revised guest startup in its setup section;
+an earlier walk of it is not evidence that the revised walkthrough was repeated in full. It is
+marked published, dated 2026-12-11, with a duration on each step. The submitted tutorial pins
+`2f5ed85` and has a duration on each step; its commands were checked against `cecc66e`, whose
+vdev, daemon, host and image sources are identical at `2f5ed85`. The measured-boot codelab is
+a draft and has no publication date yet.
 The step-by-step lab in [`codelab.md`](codelab.md) remains available as the standalone
 walkthrough.

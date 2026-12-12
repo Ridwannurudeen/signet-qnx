@@ -918,14 +918,16 @@ this walkthrough.
 Skip this section for the default BIOS path. The repository carries a TPM virtual device
 for QNX Hypervisor guests as well: the `vdev-tpm-tis` virtual device and the `vtpmd` daemon
 that holds the guest's TPM with libtpms. The separate codelab
-[Give a QNX Hypervisor 8.0 guest a virtual TPM](../../markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md)
-builds and runs it, and the source checkout's [hypervisor notes](../../docs/VTPM.md) describe it.
+[Write a QNX Hypervisor virtual device](../../markdown/write-qnx-hypervisor-virtual-device/write-qnx-hypervisor-virtual-device.md),
+and the earlier walkthrough
+[Give a QNX Hypervisor 8.0 guest a virtual TPM](../../markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md),
+build and run it, and the source checkout's [hypervisor notes](../../docs/VTPM.md) describe it.
 They need the SDP's Hypervisor and
 virtual-device add-ons, an ARM QEMU with TCG virtualization support and a dedicated
 stopped VM allocation, and they are separate from this walkthrough.
 
 The only claim this optional path supports is that a QNX Hypervisor guest runs Signet's
-driver through our `qvm` TPM device, backed by a software TPM. The linked aarch64 lab uses
+driver through our `qvm` TPM device, backed by a software TPM. The linked aarch64 labs use
 Stage 2, with libtpms in `vtpmd` inside the QNX host. Stage 1 uses an external software TPM.
 This tutorial asserts nothing beyond that for the hypervisor path. Per the source
 checkout's [hypervisor notes](../../docs/VTPM.md), runtime on x86_64 Hypervisor hosts and
