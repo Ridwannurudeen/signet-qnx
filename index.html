@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Signet: a virtual TPM for QNX Hypervisor guests</title>
-<meta name="description" content="Every QNX guest under the QNX Hypervisor gets its own TPM 2.0, with its quote chained to the host's own measured boot; an unmodified Linux guest finds the same TPM with its own driver.">
+<meta name="description" content="Signet gives each QNX Hypervisor guest its own TPM 2.0. In its host-chain run, an unchanged QNX guest's sealed TPM state refused to open because one measured host file changed.">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#edeeea">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M10 2h12l8 8v12l-8 8H10l-8-8V10z' fill='%237d1a1d'/%3E%3Cpath d='M11 11h10v10H11z' fill='none' stroke='%23edeeea' stroke-width='2.5'/%3E%3C/svg%3E">
@@ -425,6 +425,70 @@ footer .wrap {
 }
 footer p { margin: 0; }
 
+/* Recorded states */
+.states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0 0 1.5rem;
+  font-family: var(--mono);
+  font-size: 0.875rem;
+}
+.state-pick {
+  padding: 0.65rem 1rem;
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--rule-strong);
+  border-radius: 0;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 160ms ease-out, color 160ms ease-out;
+}
+.state-pick:hover { background: var(--paper-raised); }
+.state-pick[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+}
+@media (min-width: 60rem) {
+  .compare { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 2.5rem; align-items: start; }
+}
+.panel {
+  border: 1px solid var(--rule-strong);
+  padding: 1.25rem 1.25rem 1.1rem;
+  min-width: 0;
+}
+.panel.guest { background: var(--paper-raised); }
+.panel .tag {
+  margin: 0 0 0.5rem;
+  font: 500 0.75rem var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+}
+.panel h3 { margin-bottom: 0.5rem; }
+.panel p { margin: 0 0 0.75rem; }
+.facts { margin: 0; font-size: 0.9375rem; }
+.facts div {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr);
+  gap: 0.25rem 1rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--rule);
+}
+.facts dt { color: var(--ink-muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.facts code { font-size: 0.8125rem; }
+.outcome-open { color: #1e5b34; font-weight: 600; }
+.outcome-refused { color: var(--seal); font-weight: 600; }
+.kind { margin: 0.75rem 0 0; font-size: 0.875rem; color: var(--ink-muted); }
+.js-states .state:not(.is-on) { display: none; }
+.state + .state { margin-top: 1.5rem; }
+.js-states .state + .state { margin-top: 0; }
+@media (max-width: 40rem) {
+  .facts div { grid-template-columns: minmax(0, 1fr); }
+}
+
 .vh {
   position: absolute;
   width: 1px; height: 1px;
@@ -459,12 +523,13 @@ footer p { margin: 0; }
   <div class="hero">
     <div class="wrap">
       <div>
-        <h1>A TPM for every guest, chained to the host for QNX guests.</h1>
-        <p class="lede"><strong>Every QNX guest under the QNX Hypervisor gets its own TPM 2.0, with its quote chained to the host's own measured boot; an unmodified Linux guest finds the same TPM with its own driver.</strong></p>
+        <h1>A TPM for every guest. A host chain for QNX guests.</h1>
+        <p class="lede"><strong>Each QNX Hypervisor guest gets its own TPM 2.0. In the host-chain run, the host's quote over its own measured boot binds a QNX guest's quote; a Linux guest with an upstream kernel finds the same TPM with its own driver.</strong></p>
         <p class="sub">Signet is a <code>qvm</code> virtual device and a host daemon for the QNX Hypervisor. Under it, the same driver gives bare QNX 8.0 a <code>/dev/tpm0</code>.</p>
         <div class="actions">
-          <a class="button" href="#verify">Verify it without QNX</a>
-          <a href="https://github.com/Ridwannurudeen/signet-qnx">Read the source</a>
+          <a class="button" href="#host-change">See the host change</a>
+          <a href="#verify">Verify it without QNX</a>
+          <a href="FILM_URL">Watch the film</a>
         </div>
         <p class="entry">An entry in the QNX Global Hackathon 2026, Low-level Software: a device driver built as a resource manager, and a Hypervisor virtual device.</p>
       </div>
@@ -556,6 +621,83 @@ footer p { margin: 0; }
     </div>
   </div>
 
+  <section id="host-change" aria-labelledby="states-h">
+    <div class="wrap">
+      <h2 id="states-h">The guest never changed. The host beneath it did.</h2>
+      <p class="intro">One recorded host-chain run, in QEMU on emulated aarch64 with software TPMs, at <code>70ff94e</code>. Between the three states, one measured host file changes and comes back, and the host reboots. The guest stays the same throughout.</p>
+      <div class="states" role="group" aria-label="Recorded host states" hidden>
+        <button type="button" class="state-pick" data-state="approved" aria-pressed="true">1. Approved host</button>
+        <button type="button" class="state-pick" data-state="changed" aria-pressed="false">2. One host file changed</button>
+        <button type="button" class="state-pick" data-state="restored" aria-pressed="false">3. File restored</button>
+      </div>
+      <div class="compare">
+        <div class="panel guest">
+          <p class="tag">GUEST, THE SAME IN ALL THREE STATES</p>
+          <h3>QNX guest <code>guest-a</code></h3>
+          <p>Its image and its sealed vTPM state are never touched. Both signed host quotes bind the same genuine guest quote, <code>bind-quote.msg</code>.</p>
+          <p class="kind">The guest quote is in the bundle and checked offline under the pinned guest key and reference.</p>
+        </div>
+        <div class="host-states">
+          <article class="panel state is-on" id="state-approved" aria-labelledby="state-approved-h">
+            <p class="tag">HOST, STATE 1 · RECORDED EVIDENCE</p>
+            <h3 id="state-approved-h">Approved host</h3>
+            <dl class="facts">
+              <div><dt>Measured host file</dt><dd><code>/data/vdev-tpm-tis.so</code>, digest <code>24bef9b380e8eabb…</code></dd></div>
+              <div><dt>Host PCR 8</dt><dd><code>92a02ad8ce432b4f…</code>, matches the release reference</dd></div>
+              <div><dt>Sealed guest state</dt><dd class="outcome-open">Opens</dd></div>
+            </dl>
+            <p class="kind">The host quote is signed and in the bundle (<a href="https://github.com/Ridwannurudeen/signet-qnx/tree/master/evidence/host-chain/bundle/genuine">genuine/</a>); the offline verifier checks it against the release reference. The guest ran on this host with its state sealed to the host PCRs.</p>
+          </article>
+          <article class="panel state" id="state-changed" aria-labelledby="state-changed-h">
+            <p class="tag">HOST, STATE 2 · RECORDED EVIDENCE</p>
+            <h3 id="state-changed-h">One measured host file changed</h3>
+            <dl class="facts">
+              <div><dt>Measured host file</dt><dd><code>/data/vdev-tpm-tis.so</code>, digest <code>4227f962520dc556…</code></dd></div>
+              <div><dt>Host PCR 8</dt><dd><code>715c91e342c16c5d…</code>, moved; only that file's entry changed</dd></div>
+              <div><dt>Sealed guest state</dt><dd class="outcome-refused">Refused: <code>vtpmd: host key unseal failed rc=0x99d</code></dd></div>
+            </dl>
+            <p class="kind">A second signed host quote, over a new nonce, is in the bundle (<a href="https://github.com/Ridwannurudeen/signet-qnx/tree/master/evidence/host-chain/bundle/tampered">tampered/</a>); the verifier rejects it on PCR 8. The refusal is the live run's recorded observation, which its script requires; it is not in the bundle.</p>
+          </article>
+          <article class="panel state" id="state-restored" aria-labelledby="state-restored-h">
+            <p class="tag">HOST, STATE 3 · RECORDED OBSERVATION</p>
+            <h3 id="state-restored-h">Original file restored</h3>
+            <dl class="facts">
+              <div><dt>Measured host file</dt><dd><code>/data/vdev-tpm-tis.so</code>, the original bytes</dd></div>
+              <div><dt>Host event log</dt><dd>Identical to the approved host's</dd></div>
+              <div><dt>Sealed guest state</dt><dd class="outcome-open">Opens again</dd></div>
+            </dl>
+            <p class="kind">The live run compared the logs and reopened the state; the bundle holds no third host quote.</p>
+          </article>
+        </div>
+      </div>
+      <p class="caveat">What the bundle does and does not establish: <a href="https://github.com/Ridwannurudeen/signet-qnx/blob/master/docs/EVIDENCE.md#host-chain-exports">the evidence guide, host-chain exports</a>.</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="claims-h">
+    <div class="wrap">
+      <h2 id="claims-h">Three runs, three separate claims</h2>
+      <p class="intro">Each run shows one thing. None of them stands in for another.</p>
+      <ol class="proof">
+        <li>
+          <h3>A QNX guest: host-bound evidence and sealed state</h3>
+          <p>The host's quote over its own measured files binds the guest's quote, and the guest's vTPM state is sealed to host PCRs 8, 9 and 10. This is the run above.</p>
+          <p class="source"><a href="https://github.com/Ridwannurudeen/signet-qnx/tree/master/evidence/host-chain">evidence/host-chain/</a></p>
+        </li>
+        <li>
+          <h3>Two QNX guests: distinct keys, nonces and references</h3>
+          <p>Two guests, each with its own <code>vtpmd</code>, attestation key, nonce and reference. This run does not apply the host PCR policy.</p>
+          <p class="source"><a href="https://github.com/Ridwannurudeen/signet-qnx/tree/master/evidence/two-guest">evidence/two-guest/</a></p>
+        </li>
+        <li>
+          <h3>A stock Linux guest: standard-driver interoperability</h3>
+          <p>An upstream kernel's own <code>tpm_tis</code> driver finds Signet's device, and the stock <code>tpm2_checkquote</code> verifies the quote stock tools made. Its backend was swtpm, with no <code>vtpmd</code>, sealed state or host chain.</p>
+          <p class="source"><a href="https://github.com/Ridwannurudeen/signet-qnx/tree/master/evidence/stock-guest">evidence/stock-guest/</a></p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
   <section aria-labelledby="proof-h">
     <div class="wrap">
       <h2 id="proof-h">What you can check today</h2>
@@ -584,7 +726,7 @@ footer p { margin: 0; }
         </li>
         <li>
           <h3>An unmodified Linux guest finds the TPM with its own driver</h3>
-          <p>A stock Linux 7.3.8 guest booted under the QNX Hypervisor on aarch64 with Signet's <code>vdev tpm-tis</code>. Its own kernel reported:</p>
+          <p>A Linux 7.3.8 guest with an upstream kernel, driver and tools booted under the QNX Hypervisor on aarch64 with Signet's <code>vdev tpm-tis</code>. Its own kernel reported:</p>
           <pre class="log"><span class="label"># guest kernel log</span>tpm_tis 21000000.tpm: 2.0 TPM (vendor-id 0x1234, device-id 0x1, rev-id 0)</pre>
           <p class="caveat">One run. Stock tpm2-tools in the guest quoted PCRs 0-10, and the stock <code>tpm2_checkquote</code> verifies that quote. The backend was swtpm on the build machine, so this guest had no <code>vtpmd</code>, sealed state or host chain.</p>
           <p class="source"><a href="https://github.com/Ridwannurudeen/signet-qnx/tree/master/evidence/stock-guest">evidence/stock-guest/</a></p>
@@ -597,7 +739,7 @@ footer p { margin: 0; }
     <div class="wrap verify-grid">
       <div>
         <h2 id="verify-h">Verify in one minute, without QNX</h2>
-        <p class="intro">From a clone, with Python 3 and either Python's <code>cryptography</code> package or OpenSSL. The first line of each <code>pins.txt</code> holds that bundle's pins.</p>
+        <p class="intro">From a full <code>git clone</code>, with Python 3.12, a Git that passes the verifier's offline capability check, and either Python's <code>cryptography</code> package or OpenSSL. A ZIP download is not enough: the verifier reads the pinned source commit from the clone's own Git objects. The first line of each <code>pins.txt</code> holds that bundle's pins.</p>
       </div>
       <div>
         <div class="command">
@@ -634,7 +776,7 @@ done</pre>
         <li><a href="https://github.com/Ridwannurudeen/signet-qnx"><span class="t">Repository</span><span class="d">Driver, virtual device, daemon, verifier and every bundle.</span><span class="p">Ridwannurudeen/signet-qnx</span></a></li>
         <li><a href="https://github.com/Ridwannurudeen/signet-qnx/releases"><span class="t">Releases</span><span class="d">The repository's releases page on GitHub.</span><span class="p">/releases</span></a></li>
         <li><a href="https://github.com/Ridwannurudeen/signet-qnx/blob/master/markdown/signet-hypervisor-vtpm-vdev/signet-hypervisor-vtpm-vdev.md"><span class="t">Codelab</span><span class="d">Give a QNX Hypervisor 8.0 guest a virtual TPM: write a <code>qvm</code> virtual device.</span><span class="p">markdown/signet-hypervisor-vtpm-vdev/</span></a></li>
-        <li><a href="https://github.com/Ridwannurudeen/signet-qnx#readme"><span class="t">Film</span><span class="d">The demonstration film will be linked from the README once it is published.</span><span class="p">README.md</span></a></li>
+        <li><a href="FILM_URL"><span class="t">Film</span><span class="d">The demonstration film: the host change, the stock guest and the offline check.</span><span class="p">YouTube</span></a></li>
       </ul>
     </div>
   </section>
@@ -643,7 +785,7 @@ done</pre>
 <footer>
   <div class="wrap">
     <p>MIT licence</p>
-    <p>Built from commit <a href="https://github.com/Ridwannurudeen/signet-qnx/commit/aa5a338">aa5a338</a></p>
+    <p>Source revision <a href="https://github.com/Ridwannurudeen/signet-qnx/commit/2f5ed85">2f5ed85</a> · evidence captured at <a href="https://github.com/Ridwannurudeen/signet-qnx/commit/70ff94e">70ff94e</a></p>
   </div>
 </footer>
 
@@ -658,6 +800,22 @@ done</pre>
     seen.disconnect();
   }, { threshold: 0.35 });
   seen.observe(chain);
+})();
+(function () {
+  var section = document.getElementById('host-change');
+  var picks = section.querySelectorAll('.state-pick');
+  section.querySelector('.states').hidden = false;
+  section.classList.add('js-states');
+  Array.prototype.forEach.call(picks, function (pick) {
+    pick.addEventListener('click', function () {
+      Array.prototype.forEach.call(picks, function (other) {
+        other.setAttribute('aria-pressed', other === pick ? 'true' : 'false');
+      });
+      Array.prototype.forEach.call(section.querySelectorAll('.state'), function (state) {
+        state.classList.toggle('is-on', state.id === 'state-' + pick.dataset.state);
+      });
+    });
+  });
 })();
 (function () {
   var button = document.querySelector('.copy');
