@@ -250,6 +250,17 @@ export check). The script prints the public pins, not the private EFI digest. It
 
 Publish only `bundle/`, `pins.txt` and `build-ssh-ident.pub`.
 
+### Capture revisions of the committed bundles
+
+The committed bundles come from two source commits; each `pins.txt` names its own.
+`evidence/baseline/` and `evidence/firmware-root/` were captured again at
+`1af88e3c6751a5c789c05719ccf28d08aef9b108`, because a comment edit in
+`image/etc/signet/measure.list` after `70ff94e` changed the manifest's bytes, which
+PCR 10 measures; their genuine PCR 10 is what an image built from that manifest
+gives. `evidence/vtpm/`, `evidence/host-chain/` and `evidence/two-guest/` stay pinned
+to `70ff94eddc6c026d791983a928f274bc253b3c7c`. Verify every bundle against the commit in its own
+`pins.txt`.
+
 ### Recovery after a failed or interrupted run
 
 A failed or interrupted run can leave a profile's publish, private and VM

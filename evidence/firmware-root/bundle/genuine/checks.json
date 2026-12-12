@@ -11,16 +11,16 @@
       "--pcrs",
       "pcrs.bin",
       "--pcr4",
-      "dfb129562969acfaf4fce4b9743da778e2b47cb05ced019c931b4db81922e2b8",
+      "87f588a9bf0b1e84552621ec9262bacc0a0c40720ac4cecb2b43ea960239e5a0",
       "-o",
       "replayed.pcrs"
     ],
     "returncode": 0,
     "stderr": "",
-    "stdout": "replay PCR  4 dfb129562969acfaf4fce4b9743da778e2b47cb05ced019c931b4db81922e2b8\nreplay PCR  8 458c494a6e8ef34cdf88244ab8ec206fff4fd6f1e92bd719de4425ce639f0994\nreplay PCR  9 bd33b5be833fc2a260fd263a41f54ceffcc4f2e9790e3d39ea32c8d075557303\nreplay PCR 10 af9bb2c2802e7f7223fb9c4c1d6ed8bc2cf7745bc2e6fbbf857ab69837924d5e\nverdict: PASS, reference for 4 PCRs from 212 measurements\n"
+    "stdout": "replay PCR  4 87f588a9bf0b1e84552621ec9262bacc0a0c40720ac4cecb2b43ea960239e5a0\nreplay PCR  8 458c494a6e8ef34cdf88244ab8ec206fff4fd6f1e92bd719de4425ce639f0994\nreplay PCR  9 bd33b5be833fc2a260fd263a41f54ceffcc4f2e9790e3d39ea32c8d075557303\nreplay PCR 10 4ae5f0b0ad9f17b3c3261c8a0d36bf08d6b8232339533a434934c2eb87d8a69e\nverdict: PASS, reference for 4 PCRs from 212 measurements\n"
   },
   "source": {
-    "commit": "70ff94eddc6c026d791983a928f274bc253b3c7c",
+    "commit": "1af88e3c6751a5c789c05719ccf28d08aef9b108",
     "log_format": 2,
     "pcr9_paths": [
       "/system/bin/devc-tpm",
@@ -142,7 +142,7 @@
       "/system/bin/tpm2_verifysignature",
       "/system/bin/tpm2_zgen2phase"
     ],
-    "tree": "420458c8702a4271dbb93ffafff7c25a403a07cd",
+    "tree": "b285747d3e631ab27fc1e408a95cc58bb202aecf",
     "verifier_sha256": "dbf33023d98e8f2f117b2dbc866400892c86da1691eb75ab9983d14953588ced"
   },
   "verify_release": {
@@ -151,7 +151,7 @@
       "--log-format",
       "2",
       "--pcr4",
-      "dfb129562969acfaf4fce4b9743da778e2b47cb05ced019c931b4db81922e2b8",
+      "87f588a9bf0b1e84552621ec9262bacc0a0c40720ac4cecb2b43ea960239e5a0",
       "--ak",
       "ak.pem",
       "--nonce-file",
@@ -167,6 +167,6 @@
     ],
     "returncode": 0,
     "stderr": "",
-    "stdout": "measured PCR  4 dfb129562969acfaf4fce4b9743da778e2b47cb05ced019c931b4db81922e2b8\nmeasured PCR  8 458c494a6e8ef34cdf88244ab8ec206fff4fd6f1e92bd719de4425ce639f0994\nmeasured PCR  9 bd33b5be833fc2a260fd263a41f54ceffcc4f2e9790e3d39ea32c8d075557303\nmeasured PCR 10 af9bb2c2802e7f7223fb9c4c1d6ed8bc2cf7745bc2e6fbbf857ab69837924d5e\nverdict: PASS, quote signature valid, 212 measurements replay, 4 PCRs match the release reference\n"
+    "stdout": "measured PCR  4 87f588a9bf0b1e84552621ec9262bacc0a0c40720ac4cecb2b43ea960239e5a0\nmeasured PCR  8 458c494a6e8ef34cdf88244ab8ec206fff4fd6f1e92bd719de4425ce639f0994\nmeasured PCR  9 bd33b5be833fc2a260fd263a41f54ceffcc4f2e9790e3d39ea32c8d075557303\nmeasured PCR 10 4ae5f0b0ad9f17b3c3261c8a0d36bf08d6b8232339533a434934c2eb87d8a69e\nverdict: PASS, quote signature valid, 212 measurements replay, 4 PCRs match the release reference\n"
   }
 }

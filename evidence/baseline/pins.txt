@@ -1,2 +1,2 @@
---commit 70ff94eddc6c026d791983a928f274bc253b3c7c --profile signet-baseline-pcr8-10-v1 --ak-sha256 cf47a30a894efcc8694cd8e3850df77f4ae10f28f72e4b835c8d9290b2fe58cf --reference-sha256 a73b4bbd36ae21d550bc9b6be7843c0d8861e02434b4e1c5b6d6aca0b9e64f18 --key-fingerprint 89daed24e56c6c12 
-# git -c tar.umask=0002 archive --format=tar 70ff94eddc6c026d791983a928f274bc253b3c7c | sha256sum: 60faa5620084d71866dd2e96516cc271a0b4310c6e4775bdaec2e9fe9cf44473
+--commit 1af88e3c6751a5c789c05719ccf28d08aef9b108 --profile signet-baseline-pcr8-10-v1 --ak-sha256 3ffc9f75a9f7233e7a7c8732efc7e21f2f64e98bdf0b432bf8264d8533f42a12 --reference-sha256 b20ab48db8ad98e1e6fcca28b9e0cd956880e7d9eb6fa97fe4a73b127994a5de --key-fingerprint cc113a46230f0e53 
+# git -c tar.umask=0002 archive --format=tar 1af88e3c6751a5c789c05719ccf28d08aef9b108 | sha256sum: 3fec3b409ded782ba5d0aa2e157b02743d1f9c04572f73de91a73ff042288a9f
