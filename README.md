@@ -272,7 +272,7 @@ tools (provisioning, quoting) go through the broker at `/dev/tpmrm0`, because ro
 | PCR | What is measured |
 |---|---|
 | 4 | On the configured UEFI paths, firmware measures the EFI application containing the kernel and complete IFS |
-| 8 | The boot image: every file in `/proc/boot` (startup, drivers, libraries, utilities) |
+| 8 | The boot image: the selected files in `/proc/boot` (startup, drivers, libraries, utilities), excluding the kernel entry |
 | 9 | Signet's own code: the driver, the TCTI, measurement, the gate, and the SDP TSS libraries |
 | 10 | Configuration and policy: the measurement manifest, the broker config, the boot script |
 | 11 | The boot window: zero from boot until `signet-gate` releases the key, then extended once. The seal policy requires zero, so a second unseal in the same boot is refused. It is not part of the quote |
@@ -349,8 +349,8 @@ not authenticate a bundle.
 - The UEFI chain has a virtual root: firmware and the TPM are software controlled by the
   host. It provides no hardware root or protection against a hostile host or firmware.
 - Firmware's PCR 4 measurement covers the kernel image and complete IFS on the configured
-  UEFI paths. Legacy BIOS and ARM raw boot leave the kernel uncovered because PCR 8 excludes its
-  changing in-memory representation.
+  UEFI paths. Legacy BIOS and ARM raw boot leave the kernel uncovered because Signet excludes
+  the kernel entry from PCR 8.
 - PCR 4 prediction supports one successful boot-option application: calling action,
   zero separator, then the PE Authenticode hash. It accepts unsigned contiguous
   PE32+ images and rejects certificates, gaps, overlaps and trailing data. It is not a
