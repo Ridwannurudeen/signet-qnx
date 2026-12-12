@@ -16,7 +16,8 @@ walkthrough pins the implementation commit for the revised guest startup in its 
 an earlier walk of it is not evidence that the revised walkthrough was repeated in full. It is
 marked published, dated 2026-12-11, with a duration on each step. The submitted tutorial pins
 `2f5ed85` and has a duration on each step; its commands were checked against `cecc66e`, whose
-vdev, daemon, host and image sources are identical at `2f5ed85`. The measured-boot codelab is
-a draft and has no publication date yet.
+vdev, daemon and host sources are identical at `2f5ed85`; its image sources and
+`src/measure/signet-measure.c` differ from `2f5ed85` only in comments. The measured-boot
+codelab is a draft and has no publication date yet.
 The step-by-step lab in [`codelab.md`](codelab.md) remains available as the standalone
 walkthrough.

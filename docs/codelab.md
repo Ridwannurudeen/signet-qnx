@@ -229,9 +229,10 @@ bash host/run-vm.sh
 This cold boot resets the PCRs and measures once, as a normal boot does.
 
 > **What the exclusion is about.** `/proc/boot/procnto-smp-instr`, the kernel entry, is
-> excluded in the manifest. Signet excludes the kernel entry to keep PCR 8 reproducible and
-> tests kernel coverage separately on UEFI, where our one-byte change moved only PCR 4. On the
-> configured UEFI paths, firmware measures the kernel into PCR 4 instead. `docs/measurement.md` says what that leaves uncovered.
+> excluded in the manifest. Signet excludes the kernel entry so that Signet's PCR 8 reference
+> values stay reproducible, and tests kernel coverage separately on UEFI, where our one-byte
+> change moved only PCR 4. On the configured UEFI paths, firmware measures the kernel into
+> PCR 4 instead. `docs/measurement.md` says what that leaves uncovered.
 
 ## Step 7. Replay the log on the host
 

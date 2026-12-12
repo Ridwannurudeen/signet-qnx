@@ -35,8 +35,9 @@ built as a resource manager, and a Hypervisor virtual device.
 
 ## What ran
 
-All on QEMU with a software TPM, at commit `70ff94e`. Each run left an evidence bundle, and all
-five are committed under [`evidence/`](evidence/):
+All on QEMU with a software TPM: `vtpm`, `host-chain` and `two-guest` at commit `70ff94e`,
+`baseline` and `firmware-root` at `1af88e3`; each bundle's `pins.txt` names its commit. Each
+run left an evidence bundle, and all five are committed under [`evidence/`](evidence/):
 
 | Bundle | What it shows |
 |---|---|
@@ -111,7 +112,8 @@ flowchart TB
 From a full, non-shallow `git clone`, with Python 3.12, a Git that passes the verifier's offline
 capability check ([prerequisites](docs/EVIDENCE.md#trust-and-prerequisites)), and either
 Python's `cryptography` package or OpenSSL. A ZIP download is not enough: the verifier reads
-the pinned source commit, `70ff94e`, from the clone's own Git objects and never fetches it.
+each bundle's pinned source commit (`70ff94e` or `1af88e3`, as its `pins.txt` names) from the
+clone's own Git objects and never fetches it.
 
 ```bash
 bash host/judge.sh
@@ -331,11 +333,11 @@ Pass `--log-format 2` to `host/signet-verify` for these logs; the demo scripts a
 `host/verify_evidence.py` do.
 
 One exclusion is deliberate and documented: `/proc/boot/procnto-smp-instr`, the kernel
-entry, which Signet's manifest does not measure. Signet excludes the kernel entry to keep
-PCR 8 reproducible and tests kernel coverage separately on UEFI, where our one-byte change
-moved only PCR 4. On the configured UEFI paths, firmware's PCR 4 measurement covers the
-kernel and the complete IFS. See `docs/measurement.md` for what this does and does not leave
-uncovered.
+entry, which Signet's manifest does not measure. Signet excludes the kernel entry so that
+Signet's PCR 8 reference values stay reproducible, and tests kernel coverage separately on
+UEFI, where our one-byte change moved only PCR 4. On the configured UEFI paths, firmware's
+PCR 4 measurement covers the kernel and the complete IFS. See `docs/measurement.md` for what
+this does and does not leave uncovered.
 
 ## The demonstration
 
