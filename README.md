@@ -176,8 +176,9 @@ under their respective run keys. Genuine measurements, and the `vtpm` bundle's r
 match the applicable release references. The changed guest differs at PCR 9 and the changed
 host at PCR 8. The `vtpm` and `two-guest` guest quotes answer a nonce generated on the host for
 that capture and built into the guest image. Both host quotes bind the same signed guest
-quote; that quote's nonce is read from the quote itself, so the bundle cannot independently
-check the guest's challenge. That the run took place rests on the maintainers' recorded run. The two-guest bundle
+quote; that quote's nonce is read from the quote itself, so the host-chain bundle cannot
+independently check the guest's challenge. That the run took place rests on the maintainers'
+recorded run. The two-guest bundle
 holds each guest's verified quote; that the guests ran at the same time is shown by the live
 log of `host/vtpm-two-guest.sh`, not by the bundle ([evidence guide](docs/EVIDENCE.md#profile-checks)).
 
