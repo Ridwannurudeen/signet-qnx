@@ -49,7 +49,7 @@ run left an evidence bundle, and all five are committed under [`evidence/`](evid
 
 In the five bundles, the guests are QNX 8.0 guests running Signet's own driver. The CI
 workflow verifies all five bundles and cross-checks every quote in them with the stock
-`tpm2_checkquote`, a tool Signet did not write. The test suite: 840 passed, 4 skipped in CI at `70ff94e`.
+`tpm2_checkquote`, a tool Signet did not write. The test suite: 854 passed, 3 skipped from a fresh clone of this tree.
 
 ## A stock guest
 
