@@ -7,7 +7,7 @@
 #
 #   $1 = where to write the host-chain report (default build/host-chain-report.json).
 set -u
-REPO=$(cd "$(dirname "$0")/.." && pwd)
+REPO=$(cd -- "$(dirname "$0")/.." >/dev/null && pwd)
 REPORT=${1:-$REPO/build/host-chain-report.json}
 EXPECTED=(
     "baseline signet-baseline-pcr8-10-v1"
@@ -50,8 +50,11 @@ done
 for bundle in "$REPO"/evidence/*/bundle; do
     [ -d "$bundle" ] || continue
     name=$(basename "$(dirname "$bundle")")
-    printf '%s\n' "${EXPECTED[@]}" | grep -q "^$name " ||
-        fail "$name" "evidence/$name/bundle is not one of the five expected bundles"
+    known=0
+    for entry in "${EXPECTED[@]}"; do
+        [ "${entry%% *}" = "$name" ] && known=1
+    done
+    [ "$known" = 1 ] || fail "$name" "evidence/$name/bundle is not one of the five expected bundles"
 done
 if [ "$failed" -ne 0 ]; then
     echo "FAIL: $failed problem(s); the evidence does not verify as published."

@@ -6,6 +6,7 @@ verifier, which test_evidence_profiles.py covers.
 """
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -30,7 +31,7 @@ with open(Path(__file__).parents[1] / "calls.log", "a") as log:
 if (bundle.parent / "reject").exists():
     print("verify-evidence: FAIL, stub rejection", file=sys.stderr)
     sys.exit(1)
-if "--json" in args:
+if "--json" in args and not (bundle.parent / "no-report").exists():
     Path(args[args.index("--json") + 1]).write_text('{"schema": "signet-report-v1"}\\n')
 print("PASS: stub")
 """
@@ -174,6 +175,35 @@ class JudgeTests(unittest.TestCase):
         self.assertIn(
             "FAIL extra: evidence/extra/bundle is not one of the five", result.stdout
         )
+
+    def test_unexpected_bundle_matching_a_name_as_a_pattern_fails(self):
+        self.bundle("base.ine", EXPECTED["baseline"])
+        result = self.judge()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            "FAIL base.ine: evidence/base.ine/bundle is not one of the five",
+            result.stdout,
+        )
+
+    def test_host_chain_passing_without_writing_the_report_fails(self):
+        (self.root / "evidence/host-chain/no-report").touch()
+        result = self.judge()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("PASS host-chain:", result.stdout)
+        self.assertIn("FAIL: the host-chain report was not written", result.stdout)
+        self.assertNotIn("PASS: all five", result.stdout)
+
+    def test_cdpath_does_not_change_the_repo_path(self):
+        result = subprocess.run(
+            ["bash", "host/judge.sh"],
+            cwd=self.root,
+            env={**os.environ, "CDPATH": str(self.root)},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.report.exists())
 
     def test_failed_host_chain_leaves_no_stale_report(self):
         self.report.parent.mkdir()
