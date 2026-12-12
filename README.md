@@ -49,7 +49,9 @@ run left an evidence bundle, and all five are committed under [`evidence/`](evid
 
 In the five bundles, the guests are QNX 8.0 guests running Signet's own driver. The CI
 workflow verifies all five bundles and cross-checks every quote in them with the stock
-`tpm2_checkquote`, a tool Signet did not write. The test suite: 854 passed, 3 skipped from a fresh clone of this tree.
+`tpm2_checkquote`, a tool Signet did not write. Recorded test result: 854 passed, 3 skipped, from a fresh clone of this tree in WSL Ubuntu
+(pytest, Python's `cryptography` package, a C compiler, Git and OpenSSL). Two tests set tight time limits (`tests/test_tpm_watchdog.py`,
+`tests/test_vtpm_launcher.py`) and can fail on a slow or heavily loaded machine.
 
 ## A stock guest
 
@@ -335,8 +337,8 @@ Pass `--log-format 2` to `host/signet-verify` for these logs; the demo scripts a
 
 One exclusion is deliberate and documented: `/proc/boot/procnto-smp-instr`, the kernel
 entry, which Signet's manifest does not measure. Signet excludes the kernel entry so that
-Signet's PCR 8 reference values stay reproducible, and tests kernel coverage separately on
-UEFI, where our one-byte change moved only PCR 4. On the configured UEFI paths, firmware's
+Signet's PCR 8 reference values stay reproducible; we have not established reproducible PCR 8
+coverage of the kernel entry. Signet tests kernel coverage separately on UEFI, where our one-byte change moved only PCR 4. On the configured UEFI paths, firmware's
 PCR 4 measurement covers the kernel and the complete IFS. See `docs/measurement.md` for what
 this does and does not leave uncovered.
 
