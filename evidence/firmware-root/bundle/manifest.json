@@ -1,54 +1,54 @@
 {
-  "ak_sha256": "4c01d24b66b71573bc5019e20cd5aae5741a11051a26d1588e6aad98d0ba150d",
+  "ak_sha256": "0040e094f6b9d69fa7f0b55a48c07e42977fd221051dba1344c6efd8aaaccf63",
   "efi_authenticode_sha256": null,
   "evidence_class": "recorded-local",
   "files": {
     "firmware-restored/ak.pem": {
-      "sha256": "4c01d24b66b71573bc5019e20cd5aae5741a11051a26d1588e6aad98d0ba150d",
+      "sha256": "0040e094f6b9d69fa7f0b55a48c07e42977fd221051dba1344c6efd8aaaccf63",
       "size": 451
     },
     "firmware-restored/checks.json": {
-      "sha256": "913b263d92b646f4f9e36879296d6fa3c4c441f1551bdaad6980fcd8a652e67f",
+      "sha256": "d985fb3fe34529c107f521f4af07051fd572a55e8fab3e8e774b64682e6c648c",
       "size": 6445
     },
     "firmware-restored/eventlog": {
-      "sha256": "260452313202624e709cb67f2dc2c9b4225f407f73066739da00a7efe49612bc",
+      "sha256": "ccb3bc75aab9d1e7700996582404782ed36a76b0867d052170bd32d010e8babe",
       "size": 19880
     },
     "firmware-restored/gate.log": {
-      "sha256": "29353f4f9f020d56414c9d1a5316eb6b92dccafe2d2a0f18c2ae2364d98b5ada",
+      "sha256": "91d7d22d0d8b3472839300036d9fae670d203a89f8824dc9a57ede06ccd308fa",
       "size": 113
     },
     "firmware-restored/nonce.hex": {
-      "sha256": "33a22e2445b6442ee97c8200f6ad3e8d8c90c3cd21e7171ffbb855832b72f6c6",
+      "sha256": "c1fad6b57c8bc3e8f7a689453972593b3ce5baa909663993fdb5a7a69d6f8a2c",
       "size": 64
     },
     "firmware-restored/pcrs.bin": {
-      "sha256": "b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5",
+      "sha256": "cc9bcfea3f64a61e277c44938f9d02e2edd3c2e6692622b3e94fc33e33bef143",
       "size": 128
     },
     "firmware-restored/quote.msg": {
-      "sha256": "d5148b26125ee1943a45c48e53533f8bfd97b89d4cf0841c33c23012bdeeeb74",
+      "sha256": "18419a7270c0516536d014af8db1e95ecf226c026162a44f85a191e91d6df924",
       "size": 145
     },
     "firmware-restored/quote.sig": {
-      "sha256": "bffa3c082d252e66db9e1b5f1402760eeb39841483cb0539f775532466c0f418",
+      "sha256": "1442933b8163d8edb79870fa0778160fde7d2a21b9b23ffe29ccdf052eb58baf",
       "size": 262
     },
     "firmware-restored/release.pcrs": {
-      "sha256": "b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5",
+      "sha256": "cc9bcfea3f64a61e277c44938f9d02e2edd3c2e6692622b3e94fc33e33bef143",
       "size": 128
     },
     "firmware-tampered/ak.pem": {
-      "sha256": "4c01d24b66b71573bc5019e20cd5aae5741a11051a26d1588e6aad98d0ba150d",
+      "sha256": "0040e094f6b9d69fa7f0b55a48c07e42977fd221051dba1344c6efd8aaaccf63",
       "size": 451
     },
     "firmware-tampered/checks.json": {
-      "sha256": "a305f5f1bbf14309a5779136922957f1a2bdace95810df462e90a0ff1c61aeff",
+      "sha256": "f9e6ce3332f1a4678d27f619b66c1e27d51c9f328106b712bb4fcf3274a2c723",
       "size": 6417
     },
     "firmware-tampered/eventlog": {
-      "sha256": "260452313202624e709cb67f2dc2c9b4225f407f73066739da00a7efe49612bc",
+      "sha256": "ccb3bc75aab9d1e7700996582404782ed36a76b0867d052170bd32d010e8babe",
       "size": 19880
     },
     "firmware-tampered/gate.log": {
@@ -56,67 +56,67 @@
       "size": 107
     },
     "firmware-tampered/nonce.hex": {
-      "sha256": "9d6d7819feeab5a9d372696755cd037595562aa3a6b3f9a06b5c419b65729d1e",
+      "sha256": "2d85569a90d9800d778ea490b42970e482adae641edfaeba744551f232f9f6db",
       "size": 64
     },
     "firmware-tampered/pcrs.bin": {
-      "sha256": "399efaadc861ff62b15a58b4762fce2a5085d993570f71e2d578b637cd96462e",
+      "sha256": "3751aedd69537fe4ff4c72e52b5bb746ba4e615f830eb3c5d354b1c1e911aac4",
       "size": 128
     },
     "firmware-tampered/quote.msg": {
-      "sha256": "b4e71712110c0c92561bc07ee748c087cf1449560b65d8dc4e59f9e07ad8dbd2",
+      "sha256": "1e1e93db3b820cae71cfcac20249b452416a025c3b0d2144f784ebb598650157",
       "size": 145
     },
     "firmware-tampered/quote.sig": {
-      "sha256": "510b2377e79faed18060db9fdfb158428ff7e107ace72b9be171e33d72d6fe90",
+      "sha256": "213c00ddfe9e3536083114500da61e9ab4d4281c50338d788d26407d41af5e96",
       "size": 262
     },
     "firmware-tampered/release.pcrs": {
-      "sha256": "b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5",
+      "sha256": "cc9bcfea3f64a61e277c44938f9d02e2edd3c2e6692622b3e94fc33e33bef143",
       "size": 128
     },
     "genuine/ak.pem": {
-      "sha256": "4c01d24b66b71573bc5019e20cd5aae5741a11051a26d1588e6aad98d0ba150d",
+      "sha256": "0040e094f6b9d69fa7f0b55a48c07e42977fd221051dba1344c6efd8aaaccf63",
       "size": 451
     },
     "genuine/checks.json": {
-      "sha256": "31e70b151b8809eb7ea0fe90afc66a8015f979e037d22e1f3df4837f636e0b8d",
+      "sha256": "93cdd464dc31415e55bd0458bf6e0b493e39ec3e16ca4e6e817af7d67424e828",
       "size": 6435
     },
     "genuine/eventlog": {
-      "sha256": "260452313202624e709cb67f2dc2c9b4225f407f73066739da00a7efe49612bc",
+      "sha256": "ccb3bc75aab9d1e7700996582404782ed36a76b0867d052170bd32d010e8babe",
       "size": 19880
     },
     "genuine/gate.log": {
-      "sha256": "29353f4f9f020d56414c9d1a5316eb6b92dccafe2d2a0f18c2ae2364d98b5ada",
+      "sha256": "91d7d22d0d8b3472839300036d9fae670d203a89f8824dc9a57ede06ccd308fa",
       "size": 113
     },
     "genuine/nonce.hex": {
-      "sha256": "e7bffee20d52e53b420fdfb5301d8c11e8a1cc1d9a30cdc70f6f0eefaa559e6f",
+      "sha256": "70cddfd01eeb23af33c836b5f73cf437029093dc8b84b0b6c6b72baeb87c653e",
       "size": 64
     },
     "genuine/pcrs.bin": {
-      "sha256": "b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5",
+      "sha256": "cc9bcfea3f64a61e277c44938f9d02e2edd3c2e6692622b3e94fc33e33bef143",
       "size": 128
     },
     "genuine/quote.msg": {
-      "sha256": "a0ce70b4b861d54af1ba237ce2214c264007cf652250ffdd57c764fc7f44ac4a",
+      "sha256": "7ff40cc1f404a61f7c8b751d2c1967ab06359f36ce990f89df7c201d9da6a9f3",
       "size": 145
     },
     "genuine/quote.sig": {
-      "sha256": "2aa256e93475b4693b690ee161ff8eb4ff08ab28f26b0dd38bdf7d282fb9a59b",
+      "sha256": "0cbfa6fc5980a02f8416088502efb7c0d48a179c2c29dd146179b262be9a9754",
       "size": 262
     },
     "genuine/release.pcrs": {
-      "sha256": "b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5",
+      "sha256": "cc9bcfea3f64a61e277c44938f9d02e2edd3c2e6692622b3e94fc33e33bef143",
       "size": 128
     }
   },
-  "key_fingerprint": "bb9fa9e51216f8a0",
+  "key_fingerprint": "711685b53eba667f",
   "profile": "signet-firmware-root-v1",
-  "reference_sha256": "b057eaf323193c81e0c1bbc36d4e1bc86362e5e3d299b899c34209b44a6f99e5",
+  "reference_sha256": "cc9bcfea3f64a61e277c44938f9d02e2edd3c2e6692622b3e94fc33e33bef143",
   "source": {
-    "commit": "70ff94eddc6c026d791983a928f274bc253b3c7c",
+    "commit": "1af88e3c6751a5c789c05719ccf28d08aef9b108",
     "log_format": 2,
     "pcr9_paths": [
       "/system/bin/devc-tpm",
@@ -238,7 +238,7 @@
       "/system/bin/tpm2_verifysignature",
       "/system/bin/tpm2_zgen2phase"
     ],
-    "tree": "420458c8702a4271dbb93ffafff7c25a403a07cd",
+    "tree": "b285747d3e631ab27fc1e408a95cc58bb202aecf",
     "verifier_sha256": "dbf33023d98e8f2f117b2dbc866400892c86da1691eb75ab9983d14953588ced"
   }
 }

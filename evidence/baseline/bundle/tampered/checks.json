@@ -15,10 +15,10 @@
     ],
     "returncode": 0,
     "stderr": "",
-    "stdout": "replay PCR  8 5de79734bdfc9cec7e5048e722ff96b4a9cbb8d3b53fa7307d3346e90cbe93af\nreplay PCR  9 118024a13a0c5093e281ea2508e9f2bfd4e2d2315ac400761f3c9bb90bdb13d6\nreplay PCR 10 8c4b4a8908055a61216e1d7296d9262429d8b5ef13b6dd26f6249b937305f778\nverdict: PASS, reference for 3 PCRs from 212 measurements\n"
+    "stdout": "replay PCR  8 5de79734bdfc9cec7e5048e722ff96b4a9cbb8d3b53fa7307d3346e90cbe93af\nreplay PCR  9 118024a13a0c5093e281ea2508e9f2bfd4e2d2315ac400761f3c9bb90bdb13d6\nreplay PCR 10 c0bed76239120c980e683ea688d08c1943e6af7b262ceab17b2de10530b0422c\nverdict: PASS, reference for 3 PCRs from 212 measurements\n"
   },
   "source": {
-    "commit": "70ff94eddc6c026d791983a928f274bc253b3c7c",
+    "commit": "1af88e3c6751a5c789c05719ccf28d08aef9b108",
     "log_format": 2,
     "pcr9_paths": [
       "/system/bin/devc-tpm",
@@ -140,7 +140,7 @@
       "/system/bin/tpm2_verifysignature",
       "/system/bin/tpm2_zgen2phase"
     ],
-    "tree": "420458c8702a4271dbb93ffafff7c25a403a07cd",
+    "tree": "b285747d3e631ab27fc1e408a95cc58bb202aecf",
     "verifier_sha256": "dbf33023d98e8f2f117b2dbc866400892c86da1691eb75ab9983d14953588ced"
   },
   "verify_local": {
@@ -163,7 +163,7 @@
     ],
     "returncode": 0,
     "stderr": "",
-    "stdout": "measured PCR  8 5de79734bdfc9cec7e5048e722ff96b4a9cbb8d3b53fa7307d3346e90cbe93af\nmeasured PCR  9 118024a13a0c5093e281ea2508e9f2bfd4e2d2315ac400761f3c9bb90bdb13d6\nmeasured PCR 10 8c4b4a8908055a61216e1d7296d9262429d8b5ef13b6dd26f6249b937305f778\nverdict: PASS, quote signature valid, 212 measurements replay, 3 PCRs match the release reference\n"
+    "stdout": "measured PCR  8 5de79734bdfc9cec7e5048e722ff96b4a9cbb8d3b53fa7307d3346e90cbe93af\nmeasured PCR  9 118024a13a0c5093e281ea2508e9f2bfd4e2d2315ac400761f3c9bb90bdb13d6\nmeasured PCR 10 c0bed76239120c980e683ea688d08c1943e6af7b262ceab17b2de10530b0422c\nverdict: PASS, quote signature valid, 212 measurements replay, 3 PCRs match the release reference\n"
   },
   "verify_release": {
     "argv": [
@@ -185,6 +185,6 @@
     ],
     "returncode": 1,
     "stderr": "verdict: FAIL, PCR 9 differs from the release reference\n  PCR  9 expected bd33b5be833fc2a260fd263a41f54ceffcc4f2e9790e3d39ea32c8d075557303\n",
-    "stdout": "measured PCR  8 5de79734bdfc9cec7e5048e722ff96b4a9cbb8d3b53fa7307d3346e90cbe93af\nmeasured PCR  9 118024a13a0c5093e281ea2508e9f2bfd4e2d2315ac400761f3c9bb90bdb13d6\nmeasured PCR 10 8c4b4a8908055a61216e1d7296d9262429d8b5ef13b6dd26f6249b937305f778\n"
+    "stdout": "measured PCR  8 5de79734bdfc9cec7e5048e722ff96b4a9cbb8d3b53fa7307d3346e90cbe93af\nmeasured PCR  9 118024a13a0c5093e281ea2508e9f2bfd4e2d2315ac400761f3c9bb90bdb13d6\nmeasured PCR 10 c0bed76239120c980e683ea688d08c1943e6af7b262ceab17b2de10530b0422c\n"
   }
 }
