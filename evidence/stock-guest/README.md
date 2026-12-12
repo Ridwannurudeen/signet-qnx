@@ -1,6 +1,6 @@
 # Stock guest: quote files from one run
 
-One run of an unmodified Linux guest under the QNX Hypervisor on aarch64, with Signet's
+One run of a Linux guest with an upstream kernel, driver and tools under the QNX Hypervisor on aarch64, with Signet's
 `vdev tpm-tis` at `70ff94e`. How it was built and run: [examples/stock-guest](../../examples/stock-guest/).
 These are quote files, checked with stock tools, not a Signet evidence bundle.
 

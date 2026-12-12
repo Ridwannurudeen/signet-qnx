@@ -25,7 +25,7 @@ not establish, and [Scope](#scope) lists the limits.
 
 Under the Hypervisor device, the same driver gives bare QNX 8.0 a `/dev/tpm0`, with a measured
 boot, a remote quote and a key that unseals only on the release it was built for. A Linux
-guest with an upstream kernel, driver and tools finds the same virtual TPM with its own driver,
+guest with an upstream kernel, driver and tools finds Signet's virtual TPM device with its own driver,
 and a stock tool verifies its quote.
 
 It is an entry in the QNX Global Hackathon 2026, Low-level Software category: a device driver

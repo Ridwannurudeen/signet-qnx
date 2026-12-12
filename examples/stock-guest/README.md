@@ -1,6 +1,6 @@
 # A stock Linux guest on Signet's virtual TPM
 
-An unmodified Linux guest boots under the QNX Hypervisor on aarch64 with Signet's
+A Linux guest with an upstream kernel, driver and tools boots under the QNX Hypervisor on aarch64 with Signet's
 `vdev tpm-tis`. Its own `tpm_tis` driver finds the TPM. Stock tpm2-tools in the guest read
 PCRs and make a quote, and the stock `tpm2_checkquote` verifies that quote on the build host.
 Signet wrote none of the guest's kernel, driver or tools. The guest's init script, in this
