@@ -349,6 +349,7 @@ pre .label {
   min-height: 2.75rem;
 }
 .command pre { margin: 0; font-size: 0.875rem; }
+.verify-grid .pins { grid-column: 1 / -1; }
 .copy {
   min-width: 4.5rem;
   padding: 0.4rem 0.7rem;
@@ -751,13 +752,24 @@ footer p { margin: 0; }
       <div>
         <div class="command">
           <div class="bar"><span>bash, from the repository root</span><button class="copy" type="button" data-target="cmd" hidden>Copy</button></div>
-          <pre id="cmd">for b in evidence/*/bundle; do
-  python3 host/verify_evidence.py verify "$b" --source "$PWD" \
-    $(head -n 1 "${b%/bundle}/pins.txt")
-done</pre>
+          <pre id="cmd">bash host/judge.sh</pre>
         </div>
-        <p class="after">Each bundle prints <code>PASS</code>. No QNX, TPM, VM, SSH or network port is needed.</p>
+        <p class="after">It verifies the five bundles, each under its expected profile, with no QNX, TPM, VM, SSH or network port, and exits 1 if any bundle is missing, carries another profile or fails. It prints each <code>pins.txt</code> digest, writes <code>build/host-chain-report.json</code> and says what <code>host/inspect.html</code> shows for it: the host-chain profile <code>PASS</code>; the changed host's phase <code>FAIL</code>, as intended, on PCR 8; both gate fields <code>NA</code>; no restored host quote.</p>
         <p class="vh" aria-live="polite" id="copy-status"></p>
+      </div>
+      <div class="pins">
+        <!-- Pins digests: sha256sum of each evidence/*/pins.txt at the published commit. Update all five lines when a pins.txt changes. -->
+        <div class="command">
+          <div class="bar"><span>compare the published pins digests</span><button class="copy" type="button" data-target="pins-cmd" hidden>Copy</button></div>
+          <pre id="pins-cmd">sha256sum -c &lt;&lt;'EOF'
+b29164c05155d9d94a0917c498e8a8f58e9d5ed3c7c27e067e68418dbfab44eb  evidence/baseline/pins.txt
+78e4de9c54579e61a276822e23fa9b54a57585551b70caba9879b2b3d44a0d1e  evidence/firmware-root/pins.txt
+129c3f01516373ab5390fd4db1af1ef279b1679a2150517b7bbdd029b65275b5  evidence/vtpm/pins.txt
+f88923ee9f40ac5b0b12b702944bd8ff5f7800a2748242699d5f8e8df7cb017b  evidence/host-chain/pins.txt
+c5d366942c57ddc04ae3a1598d5b3d794a87e2507c54a405280bbe7d8abcf01f  evidence/two-guest/pins.txt
+EOF</pre>
+        </div>
+        <p class="after">Each line prints <code>OK</code> when that bundle's <code>pins.txt</code> is the published one; <code>bash host/judge.sh</code> prints the same five digests.</p>
       </div>
     </div>
   </section>
@@ -825,21 +837,22 @@ done</pre>
   });
 })();
 (function () {
-  var button = document.querySelector('.copy');
   var status = document.getElementById('copy-status');
-  if (!button || !navigator.clipboard) return;
-  button.hidden = false;
-  button.addEventListener('click', function () {
-    var pre = document.getElementById(button.dataset.target);
-    navigator.clipboard.writeText(pre.textContent).then(function () {
-      button.textContent = 'Copied';
-      status.textContent = 'Command copied to the clipboard.';
-    }, function () {
-      getSelection().selectAllChildren(pre);
-      button.textContent = 'Selected';
-      status.textContent = 'Copy was blocked. The command is selected; copy it by hand.';
+  if (!navigator.clipboard) return;
+  document.querySelectorAll('.copy').forEach(function (button) {
+    button.hidden = false;
+    button.addEventListener('click', function () {
+      var pre = document.getElementById(button.dataset.target);
+      navigator.clipboard.writeText(pre.textContent).then(function () {
+        button.textContent = 'Copied';
+        status.textContent = 'Command copied to the clipboard.';
+      }, function () {
+        getSelection().selectAllChildren(pre);
+        button.textContent = 'Selected';
+        status.textContent = 'Copy was blocked. The command is selected; copy it by hand.';
+      });
+      setTimeout(function () { button.textContent = 'Copy'; status.textContent = ''; }, 2000);
     });
-    setTimeout(function () { button.textContent = 'Copy'; status.textContent = ''; }, 2000);
   });
 })();
 </script>
