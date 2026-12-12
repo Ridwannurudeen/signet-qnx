@@ -725,7 +725,7 @@ footer p { margin: 0; }
           <p class="source"><a href="https://github.com/Ridwannurudeen/signet-qnx/actions">CI runs</a></p>
         </li>
         <li>
-          <h3>An unmodified Linux guest finds the TPM with its own driver</h3>
+          <h3>A Linux guest built from upstream releases finds the TPM with its own driver</h3>
           <p>A Linux 7.3.8 guest with an upstream kernel, driver and tools booted under the QNX Hypervisor on aarch64 with Signet's <code>vdev tpm-tis</code>. Its own kernel reported:</p>
           <pre class="log"><span class="label"># guest kernel log</span>tpm_tis 21000000.tpm: 2.0 TPM (vendor-id 0x1234, device-id 0x1, rev-id 0)</pre>
           <p class="caveat">One run. Stock tpm2-tools in the guest quoted PCRs 0-10, and the stock <code>tpm2_checkquote</code> verifies that quote. The backend was swtpm on the build machine, so this guest had no <code>vtpmd</code>, sealed state or host chain.</p>
