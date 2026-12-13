@@ -26,7 +26,10 @@ part of the bundle. The
 not establish, and [Scope](#scope) lists the limits.
 
 Without the Hypervisor, the same driver gives bare QNX 8.0 a `/dev/tpm0`, with a measured
-boot, a remote quote and a key that unseals only on the release it was built for. A Linux
+boot, a remote quote and a key that unseals only on the release it was built for. PCR 8
+measures the selected boot-image files, excluding the kernel entry; on the configured UEFI
+paths, firmware measures the kernel and complete IFS into PCR 4
+([what the measurement covers](#what-the-measurement-covers)). A Linux
 guest with an upstream kernel, driver and tools finds Signet's virtual TPM device with its own driver,
 and a stock tool verifies its quote.
 
